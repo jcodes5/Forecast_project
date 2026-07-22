@@ -1,0 +1,10 @@
+cfgrib>=0.9.15
+xarray>=2025.1
+eccodes>=2.47
+fastapi>=0.115
+uvicorn>=0.30
+pillow>=10.0
+numpy>=1.26
+requests>=2.31
+ecmwf-opendata>=0.3.31
+plotly>=5.22
