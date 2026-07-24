@@ -55,17 +55,24 @@ After preprocessing, check:
 ```
 
 If these endpoints return pressure levels with temperature, humidity, wind, and height values, move to step 3.
+
 ## 3. Improve The Skew-T View
 
 Goal: move from a simple profile chart to a more recognizable meteorological chart.
 
-Tasks:
+Current baseline implemented:
 
-1. Add pressure-axis labels.
-2. Add temperature grid lines.
-3. Add dry/moist reference lines only if needed for presentation.
-4. Show temperature and dew point clearly.
-5. Add wind barbs beside pressure levels.
+1. Pressure-axis labels.
+2. Temperature grid lines.
+3. Temperature and dew point profile lines with point markers.
+4. Wind barbs beside pressure levels when `UGRD` and `VGRD` are available.
+5. Pressure-level height fields exposed by `/api/profile` when `HGT` has been preprocessed.
+
+Future optional polish:
+
+1. Add dry/moist reference lines only if needed for presentation.
+2. Add parcel diagnostics only if your report requires them.
+3. Add hover readouts for exact level values.
 
 Keep this lightweight. A full professional Skew-T engine is a separate project.
 
@@ -73,25 +80,28 @@ Keep this lightweight. A full professional Skew-T engine is a separate project.
 
 Goal: make Kogi Outlook report-ready for flood/rainfall interpretation.
 
-Tasks:
+Current baseline implemented:
 
-1. Define risk thresholds clearly.
-2. Add daily or 24-hour accumulated rainfall totals.
-3. Add summary text such as `Low`, `Moderate`, `High`, and `Extreme`.
-4. Add Kogi towns: Lokoja, Okene, Idah, Kabba, Ankpa, Ajaokuta.
-5. Add a table of town-level point rainfall.
+1. Risk thresholds are defined in the API and returned as `thresholds`.
+2. Kogi summary fields are returned as `summary`, including highest risk, peak forecast hour, peak rainfall, and wettest town.
+3. Kogi towns are included: Lokoja, Okene, Idah, Kabba, Ankpa, Ajaokuta.
+4. The frontend shows a summary strip, forecast-hour outlook table, and selected-hour town rainfall table.
 
-Suggested starting thresholds:
+Current thresholds:
 
 ```text
 Minimal: < 1 mm
 Low: 1-10 mm
 Moderate: 10-25 mm
 High: 25-59 mm
-Extreme: > 60 mm
+Extreme: >= 60 mm
 ```
 
-Tune these based on your report requirements.
+Future optional polish:
+
+1. Add true daily or 24-hour accumulated totals after the precipitation accumulation window is standardized.
+2. Add export-ready report text if needed for your defense or operational report.
+3. Tune thresholds based on your local flood/rainfall reporting requirements.
 
 ## 5. Improve Map Overlays
 
@@ -186,4 +196,5 @@ Follow this order:
 6. Boundary overlays.
 7. Caching.
 8. Deployment/demo polish.
+
 The main rule: keep each stage working before expanding scope.

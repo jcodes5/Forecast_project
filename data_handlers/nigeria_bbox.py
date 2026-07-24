@@ -80,6 +80,17 @@ NIGERIA_CITIES = {
 }
 
 
+
+# Kogi towns used by the precipitation outlook table.
+KOGI_TOWNS = {
+    "lokoja": {"name": "Lokoja", "lat": 7.80, "lon": 6.74},
+    "okene": {"name": "Okene", "lat": 7.55, "lon": 6.23},
+    "idah": {"name": "Idah", "lat": 7.10, "lon": 6.75},
+    "kabba": {"name": "Kabba", "lat": 7.83, "lon": 6.07},
+    "ankpa": {"name": "Ankpa", "lat": 7.37, "lon": 7.63},
+    "ajaokuta": {"name": "Ajaokuta", "lat": 7.56, "lon": 6.65},
+}
+
 def get_bbox(name: Literal["nigeria", "kogi"] = "nigeria") -> BBox:
     """Get a named bounding box."""
     if name == "nigeria":
@@ -92,9 +103,9 @@ def get_bbox(name: Literal["nigeria", "kogi"] = "nigeria") -> BBox:
 
 def nigeria_grid_indices(grid_spacing: float = 0.25) -> tuple[slice, slice]:
     """
-    Return slice indices for Nigeria bbox on a regular 0.25° global grid.
+    Return slice indices for Nigeria bbox on a regular 0.25 degree global grid.
 
-    GFS/ECMWF 0.25° grid:
+    GFS/ECMWF 0.25 degree grid:
     - Lat: 90.0, 89.75, ..., -90.0 (721 points, descending)
     - Lon: 0.0, 0.25, ..., 359.75 (1440 points, ascending 0-360)
 

@@ -122,6 +122,15 @@
   .tile { position: absolute; width: 256px; height: 256px; user-select: none; }
   .overlay-tile { opacity: .74; }
 
+  .boundary-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 3;
+  }
+
   .toolbar {
     position: absolute;
     top: 14px;
@@ -307,6 +316,7 @@
   .chart {
     margin-bottom: 16px;
     padding: 12px;
+    position: relative;
     overflow: hidden;
   }
 
@@ -323,6 +333,120 @@
     height: 220px;
   }
 
+.skewt-grid {
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 1;
+}
+
+.temp-grid {
+  stroke: rgba(114, 208, 181, 0.16);
+}
+
+.skewt-axis {
+  stroke: rgba(255, 255, 255, 0.34);
+  stroke-width: 1.2;
+}
+
+.skewt-axis-label,
+.skewt-title-label,
+.skewt-legend-label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.skewt-temp-line,
+.skewt-dewpoint-line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.skewt-dry-adiabat,
+.skewt-moist-adiabat,
+.skewt-parcel-path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.skewt-dry-adiabat {
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 1.1;
+  stroke-dasharray: 4 4;
+}
+
+.skewt-moist-adiabat {
+  stroke: rgba(114, 208, 181, 0.22);
+  stroke-width: 1.1;
+  stroke-dasharray: 3 5;
+}
+
+.skewt-parcel-path {
+  stroke: rgba(255, 216, 102, 0.95);
+  stroke-width: 2.1;
+}
+
+.skewt-parcel-label {
+  fill: rgba(255, 216, 102, 0.98);
+  stroke: rgba(14, 18, 22, 0.86);
+  stroke-width: 3;
+  font-size: 11px;
+  font-weight: 700;
+  paint-order: stroke;
+}
+
+.skewt-hover {
+  position: absolute;
+  display: none;
+  z-index: 5;
+  min-width: 180px;
+  max-width: 240px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(14, 20, 26, 0.96);
+  color: #edf4f8;
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.skewt-hover strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 13px;
+}
+
+.skewt-temp-line {
+  stroke: var(--danger);
+}
+
+.skewt-dewpoint-line {
+  stroke: var(--accent);
+}
+
+.skewt-temp-line-point {
+  fill: var(--danger);
+}
+
+.skewt-dewpoint-line-point {
+  fill: var(--accent);
+}
+
+.skewt-wind-shaft,
+.skewt-wind-marks {
+  stroke: rgba(238, 244, 248, 0.9);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.skewt-wind-marks {
+  fill: rgba(238, 244, 248, 0.9);
+}
   .table-wrap {
     padding: 12px;
     overflow-x: auto;
@@ -359,9 +483,15 @@
     font-size: 12px;
   }
 
+  .risk.low { background: var(--accent); }
   .risk.high, .risk.extreme { background: var(--danger); color: #fff; }
   .risk.moderate { background: var(--accent-2); }
   .risk.minimal { background: rgba(255,255,255,.18); color: var(--ink); }
+
+  .metric .risk {
+    height: 30px;
+    font-size: 13px;
+  }
 
   @media (max-width: 900px) {
     body { overflow: auto; }
@@ -387,9 +517,36 @@
   z-index: 4;
 }
 
+.boundary-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.boundary-line.nigeria {
+  stroke: rgba(248, 248, 248, 0.92);
+  stroke-width: 1.7;
+}
+
+.boundary-line.kogi {
+  stroke: rgba(0, 0, 0, 0.92);
+  stroke-width: 1.55;
+  stroke-dasharray: 7 4;
+}
+
+.boundary-line-label {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #111;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 3;
+  paint-order: stroke;
+}
+
 .contour-line {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.82);
+  stroke: var(--contour-color, rgba(0, 0, 0, 0.92));
   stroke-width: 1.35;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -397,8 +554,8 @@
 }
 
 .contour-label {
-  fill: #eef4f8;
-  stroke: rgba(10, 16, 20, 0.82);
+  fill: #111;
+  stroke: rgba(255, 255, 255, 0.92);
   stroke-width: 3;
   paint-order: stroke;
   font-size: 11px;
@@ -481,9 +638,13 @@
 }
 
 .overlay-controls select {
-  width: 82px;
+  width: 78px;
   height: 30px;
   padding-left: 8px;
+}
+
+#windDensity {
+  width: 88px;
 }
 
 @media (max-width: 900px) {

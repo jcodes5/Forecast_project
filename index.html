@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -22,7 +22,7 @@
 
   <section id="weather" class="view active">
     <div class="map-shell">
-      <div id="map"><div class="tile-layer" id="mapTiles"></div><svg class="weather-overlay" id="weatherOverlay" aria-hidden="true"></svg></div>
+      <div id="map"><div class="tile-layer" id="mapTiles"></div><svg class="boundary-overlay" id="mapBoundaryOverlay" aria-hidden="true"></svg><svg class="weather-overlay" id="weatherOverlay" aria-hidden="true"></svg></div>
       <div class="toolbar">
         <div class="control-group">
           <label for="modelSelect">Model</label>
@@ -38,12 +38,21 @@
         </div>
         <div class="control-group overlay-controls" aria-label="Map overlays">
           <label><input id="isolinesToggle" type="checkbox"> Isolines</label>
+          <select id="contourVar" title="Isoline field"></select>
           <label><input id="windToggle" type="checkbox"> Wind Barbs</label>
+          <select id="windLevel" title="Wind barb level">
+            <option value="10m" selected>10m</option>
+            <option value="850">850</option>
+            <option value="700">700</option>
+            <option value="500">500</option>
+          </select>
           <select id="windDensity" title="Wind barb density">
             <option value="12">Sparse</option>
             <option value="18" selected>Normal</option>
             <option value="26">Dense</option>
           </select>
+          <label><input id="nationalBoundaryToggle" type="checkbox" checked> National Boundary</label>
+          <label><input id="stateBordersToggle" type="checkbox" checked> State Borders</label>
         </div>
         <div class="spacer"></div>
         <div class="control-group" aria-label="Zoom controls">
@@ -117,8 +126,9 @@
         <p class="tiny" id="kogiStatus">Precipitation summary for Kogi State.</p>
       </aside>
       <main class="main">
+        <div class="metric-grid" id="kogiSummary"></div>
         <div class="map-shell" style="height:360px; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-bottom:16px;">
-          <div id="kogiMap"><div class="tile-layer" id="kogiTiles"></div></div>
+          <div id="kogiMap"><div class="tile-layer" id="kogiTiles"></div><svg class="boundary-overlay" id="kogiBoundaryOverlay" aria-hidden="true"></svg></div>
         </div>
         <div class="table-wrap">
           <h3>Precipitation Outlook</h3>
@@ -127,6 +137,15 @@
               <tr><th>Forecast</th><th>Valid Time</th><th>Mean</th><th>Max</th><th>Risk</th></tr>
             </thead>
             <tbody id="kogiTable"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <h3>Town Rainfall</h3>
+          <table>
+            <thead>
+              <tr><th>Town</th><th>Latitude</th><th>Longitude</th><th>Rainfall</th><th>Risk</th></tr>
+            </thead>
+            <tbody id="kogiTownTable"></tbody>
           </table>
         </div>
       </main>

@@ -4,6 +4,8 @@ const models = {};
 const mapState = { lat: 9.1, lon: 8.2, zoom: 6, dragging: false, startX: 0, startY: 0, startLat: 9.1, startLon: 8.2 };
 const kogiState = { lat: 7.55, lon: 6.5, zoom: 8, dragging: false, startX: 0, startY: 0, startLat: 7.55, startLon: 6.5 };
 const overlayState = { contours: null, wind: null, token: 0 };
+const boundaryState = { nigeria: null, kogi: null };
+const kogiOutlookState = { data: null };
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,6 +25,8 @@ function fmt(value, digits = 1) { return value === null || value === undefined |
 function activeModel() { return $('modelSelect').value || 'gfs'; }
 function activeVar() { return $('varSelect').value || 'precip'; }
 function activeStep() { return Number($('stepSelect').value || 0); }
+function activeContourVar() { return $('contourVar')?.value || activeVar(); }
+function activeWindLevel() { return $('windLevel')?.value || '10m'; }
 
 async function getJson(path) {
   const res = await fetch(`${API}${path}`);
@@ -39,6 +43,52 @@ function fillSelect(select, items, value) {
     select.appendChild(opt);
   });
   if (value !== undefined) select.value = value;
+}
+
+function preferredContourValue(variableMap) {
+  if (activeVar() === 'precip' && variableMap?.mslp) return 'mslp';
+  return activeVar();
+}
+
+function renderContourOptions(variableMap) {
+  const contourSelect = $('contourVar');
+  if (!contourSelect) return;
+  const current = contourSelect.value || 'active';
+  const surfaceOptions = [
+    { value: 'active', label: 'Active field', available: true },
+    { value: 'mslp', label: 'MSLP', available: Boolean(variableMap?.mslp) },
+    { value: 'precip', label: 'Precipitation', available: Boolean(variableMap?.precip) },
+    { value: 'temp_2m', label: '2m Temperature', available: Boolean(variableMap?.temp_2m) },
+    { value: 'dewpt_2m', label: '2m Dew Point', available: Boolean(variableMap?.dewpt_2m) },
+    { value: 'rh_2m', label: '2m Relative Humidity', available: Boolean(variableMap?.rh_2m) },
+    { value: 'cape', label: 'CAPE', available: Boolean(variableMap?.cape) },
+  ];
+  const pressureOptions = [
+    { value: 'temp_850', label: '850 hPa Temperature', available: Boolean(variableMap?.temp_850) },
+    { value: 'rh_850', label: '850 hPa Relative Humidity', available: Boolean(variableMap?.rh_850) },
+    { value: 'hgt_500', label: '500 hPa Height', available: Boolean(variableMap?.hgt_500) },
+  ];
+  contourSelect.replaceChildren();
+
+  const addGroup = (label, options) => {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    options.forEach((item) => {
+      if (!item.available) return;
+      const option = document.createElement('option');
+      option.value = item.value;
+      option.textContent = item.label;
+      group.appendChild(option);
+    });
+    if (group.children.length) contourSelect.appendChild(group);
+  };
+
+  addGroup('Surface Fields', surfaceOptions);
+  addGroup('Pressure-Level Fields', pressureOptions);
+
+  const availableValues = new Set([...surfaceOptions, ...pressureOptions].filter((item) => item.available).map((item) => item.value));
+  const fallback = preferredContourValue(variableMap);
+  contourSelect.value = availableValues.has(current) ? current : (availableValues.has(fallback) ? fallback : 'active');
 }
 
 function setTabs() {
@@ -119,6 +169,75 @@ function projectLatLon(el, state, lat, lon) {
   };
 }
 
+function projectGeoJsonPoint(el, state, point) {
+  const [lon, lat] = point;
+  return projectLatLon(el, state, lat, lon);
+}
+
+function pathFromRing(el, state, ring) {
+  if (!Array.isArray(ring) || !ring.length) return '';
+  return ring
+    .map((point, index) => {
+      const projected = projectGeoJsonPoint(el, state, point);
+      return `${index === 0 ? 'M' : 'L'} ${projected.x.toFixed(1)} ${projected.y.toFixed(1)}`;
+    })
+    .concat('Z')
+    .join(' ');
+}
+
+function pathsFromGeometry(el, state, geometry) {
+  if (!geometry) return [];
+  if (geometry.type === 'Polygon') {
+    return geometry.coordinates.map((ring) => pathFromRing(el, state, ring)).filter(Boolean);
+  }
+  if (geometry.type === 'MultiPolygon') {
+    return geometry.coordinates.flatMap((polygon) => polygon.map((ring) => pathFromRing(el, state, ring)).filter(Boolean));
+  }
+  return [];
+}
+
+async function loadBoundaryData() {
+  const requests = [
+    getJson('/static/geojson/nigeria-boundary.geojson').then((data) => { boundaryState.nigeria = data; }).catch(() => { boundaryState.nigeria = null; }),
+    getJson('/static/geojson/kogi-boundary.geojson').then((data) => { boundaryState.kogi = data; }).catch(() => { boundaryState.kogi = null; }),
+  ];
+  await Promise.allSettled(requests);
+}
+
+function drawBoundaryFeature(overlay, map, state, feature, className) {
+  if (!overlay || !map || !feature?.geometry) return;
+  const paths = pathsFromGeometry(map, state, feature.geometry);
+  paths.forEach((d) => {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('class', `boundary-line ${className}`);
+    path.setAttribute('d', d);
+    overlay.appendChild(path);
+  });
+}
+
+function redrawBoundaryOverlay(overlayId, mapId, state) {
+  const overlay = $(overlayId);
+  const map = $(mapId);
+  if (!overlay || !map) return;
+  overlay.setAttribute('viewBox', `0 0 ${map.clientWidth} ${map.clientHeight}`);
+  overlay.setAttribute('width', map.clientWidth);
+  overlay.setAttribute('height', map.clientHeight);
+  overlay.replaceChildren();
+  if ($('nationalBoundaryToggle')?.checked) {
+    const nigeriaFeature = boundaryState.nigeria?.features?.[0];
+    drawBoundaryFeature(overlay, map, state, nigeriaFeature, 'nigeria');
+  }
+  if ($('stateBordersToggle')?.checked) {
+    const kogiFeature = boundaryState.kogi?.features?.[0];
+    drawBoundaryFeature(overlay, map, state, kogiFeature, 'kogi');
+  }
+}
+
+function redrawBoundaryOverlays() {
+  redrawBoundaryOverlay('mapBoundaryOverlay', 'map', mapState);
+  redrawBoundaryOverlay('kogiBoundaryOverlay', 'kogiMap', kogiState);
+}
+
 function clearWeatherOverlay() {
   const overlay = $('weatherOverlay');
   if (overlay) overlay.replaceChildren();
@@ -128,11 +247,17 @@ function drawContourOverlay(data) {
   const overlay = $('weatherOverlay');
   const map = $('map');
   if (!overlay || !map || !data?.contours) return;
+  const style = data.style || {};
+  const color = style.color || '#eef4f8';
+  const labelStride = Number(style.label_stride || 5);
+  const strokeWidth = Number(style.stroke_width || 1.25);
   const contourGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
   contourGroup.setAttribute('class', 'contours');
-  data.contours.forEach((contour) => {
-    let labelPlaced = false;
-    contour.segments.forEach((segment) => {
+  contourGroup.style.setProperty('--contour-color', color);
+  contourGroup.style.setProperty('--contour-width', strokeWidth);
+  data.contours.forEach((contour, contourIndex) => {
+    let labelCount = 0;
+    contour.segments.forEach((segment, segmentIndex) => {
       if (!Array.isArray(segment) || segment.length !== 2) return;
       const a = projectLatLon(map, mapState, segment[0][1], segment[0][0]);
       const b = projectLatLon(map, mapState, segment[1][1], segment[1][0]);
@@ -141,14 +266,16 @@ function drawContourOverlay(data) {
       line.setAttribute('class', 'contour-line');
       line.setAttribute('d', `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`);
       contourGroup.appendChild(line);
-      if (!labelPlaced && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 28) {
+      const segmentLength = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+      const shouldLabel = segmentLength > 36 && segmentIndex % labelStride === contourIndex % labelStride && labelCount < 3;
+      if (shouldLabel) {
         const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         label.setAttribute('class', 'contour-label');
         label.setAttribute('x', ((a.x + b.x) / 2).toFixed(1));
         label.setAttribute('y', ((a.y + b.y) / 2).toFixed(1));
         label.textContent = `${contour.level}`;
         contourGroup.appendChild(label);
-        labelPlaced = true;
+        labelCount += 1;
       }
     });
   });
@@ -235,10 +362,12 @@ function renderOverlayLegend() {
   const rows = [];
   if ($('isolinesToggle')?.checked) {
     const units = overlayState.contours?.units || '';
-    rows.push(`<span class="legend-line contour-sample"></span> Isolines: ${activeVar().replace('_', ' ')} ${units}`);
+    const contourName = (overlayState.contours?.variable || activeContourVar()).replace('_', ' ');
+    const color = overlayState.contours?.style?.color || '#eef4f8';
+    rows.push(`<span class="legend-line contour-sample" style="border-top-color:${color}"></span> Isolines: ${contourName} ${units}`);
   }
   if ($('windToggle')?.checked) {
-    rows.push(`<span class="legend-line wind-sample"></span> Wind barbs: 10m, kt`);
+    rows.push(`<span class="legend-line wind-sample"></span> Wind barbs: ${overlayState.wind?.label || activeWindLevel()}, kt`);
   }
   legend.innerHTML = rows.length ? rows.map((row) => `<div>${row}</div>`).join('') : '';
   legend.style.display = rows.length ? 'block' : 'none';
@@ -260,7 +389,10 @@ async function loadWeatherOverlays() {
   const token = ++overlayState.token;
   const model = activeModel();
   const variable = activeVar();
+  const contourVariable = activeContourVar();
   const step = activeStep();
+  const windLevel = activeWindLevel();
+  const windDensity = Number($('windDensity')?.value || 18);
   overlayState.contours = null;
   overlayState.wind = null;
   clearWeatherOverlay();
@@ -268,20 +400,21 @@ async function loadWeatherOverlays() {
   const requests = [];
   if ($('isolinesToggle')?.checked) {
     requests.push(
-      getJson(`/api/contours/${model}/${variable}/${step}`)
-        .then((data) => { if (token === overlayState.token) overlayState.contours = data; })
-        .catch(() => { if (token === overlayState.token) overlayState.contours = null; })
+      getJson(`/api/contours/${encodeURIComponent(model)}/${encodeURIComponent(contourVariable)}/${step}`)
+        .then((data) => { overlayState.contours = data; })
+        .catch(() => { overlayState.contours = null; }),
     );
   }
   if ($('windToggle')?.checked) {
     requests.push(
-      getJson(`/api/wind-barbs/${model}/${step}?density=${$('windDensity')?.value || 18}`)
-        .then((data) => { if (token === overlayState.token) overlayState.wind = data; })
-        .catch(() => { if (token === overlayState.token) overlayState.wind = null; })
+      getJson(`/api/wind-barbs/${encodeURIComponent(model)}/${step}?density=${encodeURIComponent(windDensity)}&level=${encodeURIComponent(windLevel)}`)
+        .then((data) => { overlayState.wind = data; })
+        .catch(() => { overlayState.wind = null; }),
     );
   }
   await Promise.allSettled(requests);
   if (token === overlayState.token) redrawWeatherOverlays();
+  renderOverlayLegend();
 }
 function bindMap(el, state, render, onClick) {
   el.addEventListener('pointerdown', (event) => {
@@ -337,6 +470,7 @@ async function loadVariables() {
   const data = await getJson(`/api/variables?model=${encodeURIComponent(model)}`);
   const items = Object.entries(data.variables).map(([key, value]) => ({ value: key, label: value.label }));
   fillSelect($('varSelect'), items, items.find((item) => item.value === activeVar())?.value || items[0]?.value);
+  renderContourOptions(data.variables);
   await loadSteps();
 }
 
@@ -353,9 +487,12 @@ async function loadSteps() {
 function renderMap() {
   const model = activeModel();
   const variable = activeVar();
+  const contourVariable = activeContourVar();
   const step = activeStep();
   renderTileSet($('map'), $('mapTiles'), mapState, (z, x, y) => `${API}/tiles/${model}/${variable}/${step}/${z}/${x}/${y}.png`);
   $('mapStatus').textContent = `${model.toUpperCase()} ${variable.replace('_', ' ')} +${step}h | ${mapState.lat.toFixed(2)}, ${mapState.lon.toFixed(2)} z${mapState.zoom}`;
+  redrawBoundaryOverlays();
+  redrawWeatherOverlays();
 }
 
 async function inspectMap(event) {
@@ -433,13 +570,106 @@ function lineChart(svg, series, fields) {
   });
 }
 
+const RD = 287.05;
+const CP = 1004.0;
+const G = 9.80665;
+const LV = 2.5e6;
+const EPSILON = 0.622;
+const KAPPA = RD / CP;
+
+function cToK(value) { return value + 273.15; }
+function kToC(value) { return value - 273.15; }
+function saturationVaporPressure(tempK) {
+  const tempC = kToC(tempK);
+  return 6.112 * Math.exp((17.67 * tempC) / (tempC + 243.5));
+}
+
+function dryAdiabatTempAtPressure(thetaK, pressureHpa) {
+  return thetaK * Math.pow(pressureHpa / 1000, KAPPA);
+}
+
+function lclPressure(tempK, dewpointK, pressureHpa) {
+  const tlcl = 1 / ((1 / (dewpointK - 56)) + (Math.log(tempK / dewpointK) / 800)) + 56;
+  const plcl = pressureHpa * Math.pow(tlcl / tempK, CP / RD);
+  return { tlcl, plcl };
+}
+
+function moistLapseRate(tempK, pressureHpa) {
+  const es = saturationVaporPressure(tempK);
+  const denominator = Math.max(pressureHpa - es, 1e-6);
+  const mixingRatio = EPSILON * es / denominator;
+  const numerator = G * (1 + (LV * mixingRatio) / (RD * tempK));
+  const denominatorTerm = CP + ((LV * LV * mixingRatio * EPSILON) / (RD * tempK * tempK));
+  return numerator / denominatorTerm;
+}
+
+function moistAdiabatTempAtPressure(startPressureHpa, startTempK, targetPressureHpa) {
+  if (targetPressureHpa >= startPressureHpa) return startTempK;
+  const step = 2;
+  let tempK = startTempK;
+  let pressure = startPressureHpa;
+  while (pressure > targetPressureHpa) {
+    const nextPressure = Math.max(targetPressureHpa, pressure - step);
+    const gamma = moistLapseRate(tempK, pressure);
+    const deltaPressure = pressure - nextPressure;
+    tempK -= gamma * RD * tempK * deltaPressure / (G * pressure);
+    pressure = nextPressure;
+  }
+  return tempK;
+}
+
+function buildParcelPath(levels) {
+  if (!levels?.length) return null;
+  const surface = [...levels].filter((level) => Number.isFinite(level.pressure)).sort((a, b) => b.pressure - a.pressure)[0];
+  if (!surface || !Number.isFinite(surface.temp) || !Number.isFinite(surface.dewpoint)) return null;
+  const startPressure = surface.pressure;
+  const startTempK = cToK(surface.temp);
+  const dewpointK = cToK(surface.dewpoint);
+  const { tlcl, plcl } = lclPressure(startTempK, dewpointK, startPressure);
+
+  const parcelPoints = levels
+    .filter((level) => Number.isFinite(level.pressure))
+    .sort((a, b) => b.pressure - a.pressure)
+    .map((level) => {
+      let tempK;
+      if (level.pressure >= plcl) {
+        tempK = startTempK * Math.pow(level.pressure / startPressure, KAPPA);
+      } else {
+        tempK = moistAdiabatTempAtPressure(plcl, tlcl, level.pressure);
+      }
+      return { pressure: level.pressure, temp: kToC(tempK) };
+    });
+
+  return { startPressure, startTempK, dewpointK, tlcl, plcl, parcelPoints };
+}
+
+function renderSkewTooltip(container, visible, x, y, title, lines) {
+  let tooltip = container.querySelector('.skewt-hover');
+  if (!tooltip) {
+    tooltip = document.createElement('div');
+    tooltip.className = 'skewt-hover';
+    container.appendChild(tooltip);
+  }
+  if (!visible) {
+    tooltip.style.display = 'none';
+    return;
+  }
+  tooltip.style.display = 'block';
+  tooltip.style.left = `${x}px`;
+  tooltip.style.top = `${y}px`;
+  tooltip.innerHTML = `<strong>${title}</strong>${lines.map((line) => `<div>${line}</div>`).join('')}`;
+}
+
 function skewChart(svg, levels) {
   svg.replaceChildren();
   const width = svg.clientWidth || 760;
-  const height = svg.clientHeight || 220;
+  const height = svg.clientHeight || 260;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  const pad = { left: 42, right: 16, top: 14, bottom: 26 };
-  const temps = levels.flatMap((d) => [d.temp, d.dewpoint]).filter((v) => Number.isFinite(v));
+  const pad = { left: 56, right: 96, top: 18, bottom: 34 };
+  const data = [...(levels || [])]
+    .filter((d) => Number.isFinite(d.pressure))
+    .sort((a, b) => b.pressure - a.pressure);
+  const temps = data.flatMap((d) => [d.temp, d.dewpoint]).filter((v) => Number.isFinite(v));
   if (!temps.length) {
     const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
     text.setAttribute('x', 20);
@@ -449,26 +679,173 @@ function skewChart(svg, levels) {
     svg.appendChild(text);
     return;
   }
-  const minT = Math.min(...temps) - 3;
-  const maxT = Math.max(...temps) + 3;
-  const minP = Math.min(...levels.map((d) => d.pressure));
-  const maxP = Math.max(...levels.map((d) => d.pressure));
-  const x = (temp, pressure) => pad.left + ((temp - minT) / ((maxT - minT) || 1)) * (width - pad.left - pad.right) + (1000 - pressure) * 0.05;
-  const y = (pressure) => pad.top + ((maxP - pressure) / ((maxP - minP) || 1)) * (height - pad.top - pad.bottom);
-  function profilePath(field) {
-    return levels.filter((d) => Number.isFinite(d[field])).map((d, i) => `${i ? 'L' : 'M'} ${x(d[field], d.pressure).toFixed(1)} ${y(d.pressure).toFixed(1)}`).join(' ');
-  }
-  [
-    { field: 'temp', color: '#ef796f' },
-    { field: 'dewpoint', color: '#72d0b5' },
-  ].forEach((lineDef) => {
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', profilePath(lineDef.field));
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', lineDef.color);
-    path.setAttribute('stroke-width', '2.5');
-    svg.appendChild(path);
+
+  const make = (name, attrs = {}, text = null) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+    Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
+    if (text !== null) el.textContent = text;
+    svg.appendChild(el);
+    return el;
+  };
+
+  const minT = Math.floor((Math.min(...temps) - 6) / 5) * 5;
+  const maxT = Math.ceil((Math.max(...temps) + 6) / 5) * 5;
+  const minP = Math.min(...data.map((d) => d.pressure));
+  const maxP = Math.max(...data.map((d) => d.pressure));
+  const logTop = Math.log(minP);
+  const logBottom = Math.log(maxP);
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const pressureSpan = logBottom - logTop || 1;
+  const skew = 30;
+  const y = (pressure) => pad.top + ((logBottom - Math.log(pressure)) / pressureSpan) * plotH;
+  const skewOffset = (pressure) => ((logBottom - Math.log(pressure)) / pressureSpan) * skew;
+  const x = (temp, pressure) => pad.left + ((temp - minT) / ((maxT - minT) || 1)) * plotW + skewOffset(pressure);
+
+  const pressureTicks = [1000, 925, 850, 700, 500, 300, 250, 200].filter((p) => p <= maxP && p >= minP);
+  pressureTicks.forEach((pressure) => {
+    const py = y(pressure);
+    make('line', { class: 'skewt-grid pressure-grid', x1: pad.left, y1: py.toFixed(1), x2: (width - pad.right + skew).toFixed(1), y2: py.toFixed(1) });
+    make('text', { class: 'skewt-axis-label', x: (pad.left - 8).toFixed(1), y: (py + 4).toFixed(1), 'text-anchor': 'end' }, `${pressure}`);
   });
+
+  const dryStarts = [280, 290, 300, 310, 320, 330, 340, 350, 360];
+  dryStarts.forEach((theta) => {
+    const pathData = [1000, 925, 850, 700, 500, 400, 300, 250, 200]
+      .filter((pressure) => pressure <= maxP && pressure >= minP)
+      .map((pressure, index) => `${index ? 'L' : 'M'} ${x(kToC(dryAdiabatTempAtPressure(theta, pressure)), pressure).toFixed(1)} ${y(pressure).toFixed(1)}`)
+      .join(' ');
+    if (pathData) make('path', { class: 'skewt-dry-adiabat', d: pathData });
+  });
+
+  const moistStarts = [14, 18, 22, 26, 30];
+  moistStarts.forEach((tempC) => {
+    const startPressure = 1000;
+    const startTempK = cToK(tempC);
+    const pathData = [1000, 925, 850, 700, 500, 400, 300, 250, 200]
+      .filter((pressure) => pressure <= maxP && pressure >= minP)
+      .map((pressure, index) => `${index ? 'L' : 'M'} ${x(kToC(moistAdiabatTempAtPressure(startPressure, startTempK, pressure)), pressure).toFixed(1)} ${y(pressure).toFixed(1)}`)
+      .join(' ');
+    if (pathData) make('path', { class: 'skewt-moist-adiabat', d: pathData });
+  });
+
+  for (let temp = minT; temp <= maxT; temp += 5) {
+    make('line', {
+      class: 'skewt-grid temp-grid',
+      x1: x(temp, maxP).toFixed(1),
+      y1: y(maxP).toFixed(1),
+      x2: x(temp, minP).toFixed(1),
+      y2: y(minP).toFixed(1),
+    });
+    make('text', { class: 'skewt-axis-label', x: x(temp, maxP).toFixed(1), y: (height - 10).toFixed(1), 'text-anchor': 'middle' }, `${temp}C`);
+  }
+
+  make('line', { class: 'skewt-axis', x1: pad.left, y1: pad.top, x2: pad.left, y2: (height - pad.bottom).toFixed(1) });
+  make('line', { class: 'skewt-axis', x1: pad.left, y1: (height - pad.bottom).toFixed(1), x2: (width - pad.right + skew).toFixed(1), y2: (height - pad.bottom).toFixed(1) });
+  make('text', { class: 'skewt-title-label', x: 10, y: 14 }, 'hPa');
+  make('text', { class: 'skewt-title-label', x: (width - 72).toFixed(1), y: 14 }, 'Wind kt');
+
+  const parcel = buildParcelPath(data);
+  if (parcel) {
+    const parcelPath = parcel.parcelPoints
+      .map((point, index) => `${index ? 'L' : 'M'} ${x(point.temp, point.pressure).toFixed(1)} ${y(point.pressure).toFixed(1)}`)
+      .join(' ');
+    if (parcelPath) make('path', { class: 'skewt-parcel-path', d: parcelPath });
+    make('circle', { class: 'skewt-temp-line-point', cx: x(kToC(parcel.tlcl), parcel.plcl).toFixed(1), cy: y(parcel.plcl).toFixed(1), r: 4 });
+    make('text', { class: 'skewt-parcel-label', x: (x(kToC(parcel.tlcl), parcel.plcl) + 6).toFixed(1), y: (y(parcel.plcl) - 6).toFixed(1) }, `LCL ${parcel.plcl.toFixed(0)} hPa`);
+  }
+
+  function profilePath(field) {
+    return data
+      .filter((d) => Number.isFinite(d[field]))
+      .map((d, i) => `${i ? 'L' : 'M'} ${x(d[field], d.pressure).toFixed(1)} ${y(d.pressure).toFixed(1)}`)
+      .join(' ');
+  }
+
+  [
+    { field: 'temp', className: 'skewt-temp-line', label: 'T' },
+    { field: 'dewpoint', className: 'skewt-dewpoint-line', label: 'Td' },
+  ].forEach((lineDef) => {
+    const pathData = profilePath(lineDef.field);
+    if (!pathData) return;
+    make('path', { class: lineDef.className, d: pathData });
+    data.filter((d) => Number.isFinite(d[lineDef.field])).forEach((d) => {
+      make('circle', { class: `${lineDef.className}-point`, cx: x(d[lineDef.field], d.pressure).toFixed(1), cy: y(d.pressure).toFixed(1), r: 3 });
+    });
+  });
+
+  const legendY = pad.top + 10;
+  make('line', { class: 'skewt-temp-line', x1: (pad.left + 6).toFixed(1), y1: legendY, x2: (pad.left + 30).toFixed(1), y2: legendY });
+  make('text', { class: 'skewt-legend-label', x: (pad.left + 36).toFixed(1), y: (legendY + 4).toFixed(1) }, 'Temperature');
+  make('line', { class: 'skewt-dewpoint-line', x1: (pad.left + 130).toFixed(1), y1: legendY, x2: (pad.left + 154).toFixed(1), y2: legendY });
+  make('text', { class: 'skewt-legend-label', x: (pad.left + 160).toFixed(1), y: (legendY + 4).toFixed(1) }, 'Dew point');
+
+  const windX = width - 58;
+  data.forEach((d) => {
+    if (!Number.isFinite(d.u) || !Number.isFinite(d.v)) return;
+    const py = y(d.pressure);
+    const speedKt = Math.hypot(d.u, d.v) * 1.943844;
+    const angle = Math.atan2(-d.v, d.u) * 180 / Math.PI;
+    const barb = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    barb.setAttribute('class', 'skewt-wind-barb');
+    barb.setAttribute('transform', `translate(${windX.toFixed(1)} ${py.toFixed(1)}) rotate(${angle.toFixed(1)})`);
+    const shaft = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    shaft.setAttribute('class', 'skewt-wind-shaft');
+    shaft.setAttribute('x1', '0');
+    shaft.setAttribute('y1', '0');
+    shaft.setAttribute('x2', '22');
+    shaft.setAttribute('y2', '0');
+    barb.appendChild(shaft);
+    const marks = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    marks.setAttribute('class', 'skewt-wind-marks');
+    marks.setAttribute('d', barbPath(speedKt, 22));
+    marks.setAttribute('transform', 'translate(22 0) rotate(180)');
+    barb.appendChild(marks);
+    svg.appendChild(barb);
+  });
+
+  const container = svg.parentElement;
+  if (container) {
+    const pressureScale = (clientY) => {
+      const rect = svg.getBoundingClientRect();
+      const yPx = clamp(clientY - rect.top, pad.top, height - pad.bottom);
+      const pressure = Math.exp(logBottom - ((yPx - pad.top) / plotH) * pressureSpan);
+      return clamp(pressure, minP, maxP);
+    };
+
+    const updateTooltip = (event) => {
+      const pressure = pressureScale(event.clientY);
+      let nearest = null;
+      let nearestDistance = Infinity;
+      for (const level of data) {
+        const distance = Math.abs(level.pressure - pressure);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearest = level;
+        }
+      }
+      if (!nearest) {
+        renderSkewTooltip(container, false, 0, 0, '', []);
+        return;
+      }
+      const lines = [
+        `Temp: ${fmt(nearest.temp, 1)} C`,
+        `Dew point: ${fmt(nearest.dewpoint, 1)} C`,
+        `Wind: ${fmt(Math.hypot(nearest.u || 0, nearest.v || 0), 1)} m/s`,
+      ];
+      if (Number.isFinite(nearest.rh)) lines.push(`RH: ${fmt(nearest.rh, 0)}%`);
+      if (Number.isFinite(nearest.hgt)) lines.push(`Height: ${fmt(nearest.hgt, 0)} gpm`);
+      renderSkewTooltip(container, true, event.clientX - container.getBoundingClientRect().left + 14, event.clientY - container.getBoundingClientRect().top + 14, `${nearest.pressure} hPa`, lines);
+    };
+
+    svg.addEventListener('mousemove', updateTooltip);
+    svg.addEventListener('mouseleave', () => renderSkewTooltip(container, false, 0, 0, '', []));
+    svg.addEventListener('touchmove', (event) => {
+      const touch = event.touches?.[0];
+      if (!touch) return;
+      updateTooltip(touch);
+    }, { passive: true });
+  }
 }
 
 async function loadPointForecast() {
@@ -504,12 +881,43 @@ async function loadPointForecast() {
   }
 }
 
+function renderKogiSummary(data) {
+  const summary = data?.summary || {};
+  const wettest = summary.wettest_town;
+  const peakLabel = summary.peak_step !== null && summary.peak_step !== undefined ? `+${summary.peak_step}h` : '-';
+  const risk = summary.highest_risk || 'minimal';
+  $('kogiSummary').innerHTML = `
+    <div class="metric"><span>Highest Risk</span><strong><span class="risk ${risk}">${risk}</span></strong></div>
+    <div class="metric"><span>Peak Forecast</span><strong>${peakLabel}</strong></div>
+    <div class="metric"><span>Peak Rainfall</span><strong>${fmt(summary.peak_max_mm, 2)} mm</strong></div>
+    <div class="metric"><span>Wettest Town</span><strong>${wettest ? wettest.name : '-'}</strong></div>
+  `;
+}
+
+function renderKogiTownTable() {
+  const data = kogiOutlookState.data;
+  const table = $('kogiTownTable');
+  if (!data || !table) return;
+  const step = Number($('kogiStep').value || data.outlook?.[0]?.step || 0);
+  const row = data.outlook.find((item) => Number(item.step) === step) || data.outlook[0];
+  table.innerHTML = (row?.towns || []).map((town) => `
+    <tr>
+      <td>${town.name}</td>
+      <td>${fmt(town.lat, 2)}</td>
+      <td>${fmt(town.lon, 2)}</td>
+      <td>${fmt(town.rain_mm, 2)} mm</td>
+      <td><span class="risk ${town.risk}">${town.risk}</span></td>
+    </tr>
+  `).join('');
+}
 async function loadKogi() {
   const model = $('kogiModel').value || 'gfs';
   $('kogiStatus').textContent = 'Loading Kogi outlook...';
   try {
     const data = await getJson(`/api/kogi-outlook?model=${model}`);
+    kogiOutlookState.data = data;
     fillSelect($('kogiStep'), data.outlook.map((row) => ({ value: row.step, label: `+${row.step}h` })), data.outlook[0]?.step);
+    renderKogiSummary(data);
     $('kogiTable').innerHTML = data.outlook.map((row) => `
       <tr>
         <td>+${row.step}h</td>
@@ -519,11 +927,15 @@ async function loadKogi() {
         <td><span class="risk ${row.risk}">${row.risk}</span></td>
       </tr>
     `).join('');
+    renderKogiTownTable();
     $('kogiStatus').textContent = `${model.toUpperCase()} precipitation outlook for Kogi State`;
     renderKogiMap();
   } catch (error) {
+    kogiOutlookState.data = null;
     $('kogiStatus').textContent = `Kogi outlook unavailable: ${error.message}`;
+    $('kogiSummary').innerHTML = '';
     $('kogiTable').innerHTML = '';
+    $('kogiTownTable').innerHTML = '';
   }
 }
 
@@ -531,6 +943,7 @@ function renderKogiMap() {
   const model = $('kogiModel').value || 'gfs';
   const step = Number($('kogiStep').value || 0);
   renderTileSet($('kogiMap'), $('kogiTiles'), kogiState, (z, x, y) => `${API}/tiles/${model}/precip/${step}/${z}/${x}/${y}.png`);
+  redrawBoundaryOverlays();
 }
 
 async function init() {
@@ -541,17 +954,22 @@ async function init() {
   $('zoomOut').addEventListener('click', () => { mapState.zoom = clamp(mapState.zoom - 1, 5, 10); renderMap(); });
   $('modelSelect').addEventListener('change', loadVariables);
   $('varSelect').addEventListener('change', loadSteps);
-  $('stepSelect').addEventListener('change', renderMap);
+  $('stepSelect').addEventListener('change', () => { renderMap(); loadWeatherOverlays(); });
   $('isolinesToggle').addEventListener('change', () => { redrawWeatherOverlays(); loadWeatherOverlays(); });
+  $('contourVar')?.addEventListener('change', loadWeatherOverlays);
   $('windToggle').addEventListener('change', () => { redrawWeatherOverlays(); loadWeatherOverlays(); });
-  $('pointModel').addEventListener('change', refreshProfileSteps);
+  $('windLevel')?.addEventListener('change', loadWeatherOverlays);
+  $('windDensity')?.addEventListener('change', loadWeatherOverlays);  $('pointModel').addEventListener('change', refreshProfileSteps);
+  $('nationalBoundaryToggle')?.addEventListener('change', redrawBoundaryOverlays);
+  $('stateBordersToggle')?.addEventListener('change', redrawBoundaryOverlays);
   $('loadPoint').addEventListener('click', loadPointForecast);
   $('kogiModel').addEventListener('change', loadKogi);
   $('kogiStep').addEventListener('change', renderKogiMap);
   $('loadKogi').addEventListener('click', loadKogi);
-  window.addEventListener('resize', () => { renderMap(); renderKogiMap(); redrawWeatherOverlays(); lineChart($('meteogram'), [], ['temp_2m']); });
+  window.addEventListener('resize', () => { renderMap(); renderKogiMap(); redrawWeatherOverlays(); redrawBoundaryOverlays(); lineChart($('meteogram'), [], ['temp_2m']); });
 
   try {
+    await loadBoundaryData();
     await loadModels();
     await loadVariables();
     await initCities();

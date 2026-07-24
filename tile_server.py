@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from data_handlers.nigeria_bbox import KOGI, NIGERIA, NIGERIA_CITIES, BBox
+from data_handlers.nigeria_bbox import KOGI, KOGI_TOWNS, NIGERIA, NIGERIA_CITIES, BBox
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DATA_DIR = PROJECT_ROOT / "data" / "preprocessed"
@@ -32,6 +32,15 @@ INDEX_HTML = PROJECT_ROOT / "index.html"
 
 TILE_SIZE = 256
 MISSING = -9999.0
+
+KOGI_RISK_THRESHOLDS = [
+    {"risk": "minimal", "label": "Minimal", "min_mm": 0.0, "max_mm": 1.0},
+    {"risk": "low", "label": "Low", "min_mm": 1.0, "max_mm": 10.0},
+    {"risk": "moderate", "label": "Moderate", "min_mm": 10.0, "max_mm": 25.0},
+    {"risk": "high", "label": "High", "min_mm": 25.0, "max_mm": 60.0},
+    {"risk": "extreme", "label": "Extreme", "min_mm": 60.0, "max_mm": None},
+]
+KOGI_RISK_RANK = {"minimal": 0, "low": 1, "moderate": 2, "high": 3, "extreme": 4}
 
 
 @dataclass(frozen=True)
@@ -59,6 +68,18 @@ PRESETS: dict[str, dict[str, Any]] = {
     "cape": {"vmin": 0, "vmax": 3000, "cmap": "cape", "units": "J/kg", "label": "CAPE"},
 }
 
+CONTOUR_STYLES: dict[str, dict[str, Any]] = {
+    "precip": {"color": "#1e88e5", "label_stride": 12, "stroke_width": 1.25},
+    "mslp": {"color": "#111111", "label_stride": 3, "stroke_width": 1.45},
+    "temp_2m": {"color": "#e53935", "label_stride": 5, "stroke_width": 1.25},
+    "dewpt_2m": {"color": "#2e8b57", "label_stride": 5, "stroke_width": 1.25},
+    "temp_850": {"color": "#ef6c00", "label_stride": 5, "stroke_width": 1.25},
+    "rh_2m": {"color": "#00897b", "label_stride": 6, "stroke_width": 1.2},
+    "rh_850": {"color": "#00897b", "label_stride": 6, "stroke_width": 1.2},
+    "hgt_500": {"color": "#5e35b1", "label_stride": 3, "stroke_width": 1.35},
+    "wind_10m": {"color": "#546e7a", "label_stride": 6, "stroke_width": 1.2},
+    "cape": {"color": "#f9a825", "label_stride": 6, "stroke_width": 1.2},
+}
 VAR_PATTERNS: dict[str, dict[str, tuple[str, ...]]] = {
     "gfs": {
         "precip": ("APCP_surface", "APCP"),
@@ -87,14 +108,14 @@ VAR_PATTERNS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 PROFILE_VARS = {
-    1000: {"temp": ("TMP_1000", "t1000"), "rh": ("RH_1000", "rh1000"), "u": ("UGRD_1000", "u1000"), "v": ("VGRD_1000", "v1000")},
-    925: {"temp": ("TMP_925", "t925"), "rh": ("RH_925", "rh925"), "u": ("UGRD_925", "u925"), "v": ("VGRD_925", "v925")},
-    850: {"temp": ("TMP_850", "t850"), "rh": ("RH_850", "rh850"), "u": ("UGRD_850", "u850"), "v": ("VGRD_850", "v850")},
-    700: {"temp": ("TMP_700", "t700"), "rh": ("RH_700", "rh700"), "u": ("UGRD_700", "u700"), "v": ("VGRD_700", "v700")},
-    500: {"temp": ("TMP_500", "t500"), "rh": ("RH_500", "rh500"), "u": ("UGRD_500", "u500"), "v": ("VGRD_500", "v500")},
-    300: {"temp": ("TMP_300", "t300"), "rh": ("RH_300", "rh300"), "u": ("UGRD_300", "u300"), "v": ("VGRD_300", "v300")},
-    250: {"temp": ("TMP_250", "t250"), "rh": ("RH_250", "rh250"), "u": ("UGRD_250", "u250"), "v": ("VGRD_250", "v250")},
-    200: {"temp": ("TMP_200", "t200"), "rh": ("RH_200", "rh200"), "u": ("UGRD_200", "u200"), "v": ("VGRD_200", "v200")},
+    1000: {"temp": ("TMP_1000", "t1000"), "rh": ("RH_1000", "rh1000"), "u": ("UGRD_1000", "u1000"), "v": ("VGRD_1000", "v1000"), "hgt": ("HGT_1000", "z1000")},
+    925: {"temp": ("TMP_925", "t925"), "rh": ("RH_925", "rh925"), "u": ("UGRD_925", "u925"), "v": ("VGRD_925", "v925"), "hgt": ("HGT_925", "z925")},
+    850: {"temp": ("TMP_850", "t850"), "rh": ("RH_850", "rh850"), "u": ("UGRD_850", "u850"), "v": ("VGRD_850", "v850"), "hgt": ("HGT_850", "z850")},
+    700: {"temp": ("TMP_700", "t700"), "rh": ("RH_700", "rh700"), "u": ("UGRD_700", "u700"), "v": ("VGRD_700", "v700"), "hgt": ("HGT_700", "z700")},
+    500: {"temp": ("TMP_500", "t500"), "rh": ("RH_500", "rh500"), "u": ("UGRD_500", "u500"), "v": ("VGRD_500", "v500"), "hgt": ("HGT_500", "z500")},
+    300: {"temp": ("TMP_300", "t300"), "rh": ("RH_300", "rh300"), "u": ("UGRD_300", "u300"), "v": ("VGRD_300", "v300"), "hgt": ("HGT_300", "z300")},
+    250: {"temp": ("TMP_250", "t250"), "rh": ("RH_250", "rh250"), "u": ("UGRD_250", "u250"), "v": ("VGRD_250", "v250"), "hgt": ("HGT_250", "z250")},
+    200: {"temp": ("TMP_200", "t200"), "rh": ("RH_200", "rh200"), "u": ("UGRD_200", "u200"), "v": ("VGRD_200", "v200"), "hgt": ("HGT_200", "z200")},
 }
 
 
@@ -356,6 +377,33 @@ def kogi_mask(data: np.ndarray, meta: dict[str, Any]) -> np.ndarray:
     return region[np.isfinite(region) & (region != MISSING)]
 
 
+def kogi_risk_for_mm(value_mm: float | None) -> str:
+    if value_mm is None or not math.isfinite(value_mm):
+        return "minimal"
+    if value_mm >= 60:
+        return "extreme"
+    if value_mm >= 25:
+        return "high"
+    if value_mm >= 10:
+        return "moderate"
+    if value_mm >= 1:
+        return "low"
+    return "minimal"
+
+
+def kogi_town_values(data: np.ndarray, meta: dict[str, Any]) -> list[dict[str, Any]]:
+    towns = []
+    for key, town in KOGI_TOWNS.items():
+        value = sample_grid(data, meta, town["lat"], town["lon"])
+        towns.append({
+            "key": key,
+            "name": town["name"],
+            "lat": town["lat"],
+            "lon": town["lon"],
+            "rain_mm": value,
+            "risk": kogi_risk_for_mm(value),
+        })
+    return towns
 
 def grid_lat_lons(meta: dict[str, Any], shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
     bounds = data_bounds(meta)
@@ -377,7 +425,7 @@ def contour_levels_for(var: str, data: np.ndarray) -> list[float]:
         return []
 
     fixed_levels = {
-        "precip": [1, 5, 10, 25, 50, 75, 100],
+        "precip": [5, 10, 25, 50],
         "cape": [250, 500, 1000, 1500, 2000, 3000],
     }
     if var in fixed_levels:
@@ -458,28 +506,36 @@ def make_contour_segments(data: np.ndarray, meta: dict[str, Any], levels: list[f
     return contours
 
 
-def load_wind_components(model: str, step: int) -> tuple[np.ndarray, np.ndarray, dict[str, Any]] | None:
-    if model == "gfs":
-        u_path = find_var_file_by_names(model, ("UGRD_10m",), step)
-        v_path = find_var_file_by_names(model, ("VGRD_10m",), step)
-        if u_path and v_path:
-            u, meta = load_file(u_path)
-            v, _ = load_file(v_path)
-            return u, v, meta
-    else:
-        u_path = find_var_file_by_names(model, ("u10", "10u", "u10m"), step)
-        v_path = find_var_file_by_names(model, ("v10", "10v", "v10m"), step)
-        if u_path and v_path:
-            u, meta = load_file(u_path)
-            v, _ = load_file(v_path)
-            return u, v, meta
-        wind_path = find_var_file_by_names(model, ("wind10m",), step)
-        if wind_path:
-            wind, meta = load_file(wind_path)
-            if wind.ndim == 3 and wind.shape[0] >= 2:
-                return wind[0], wind[1], meta
-    return None
+def wind_component_names(model: str, level: str) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+    level = str(level or "10m").lower()
+    if level in {"10", "10m", "surface"}:
+        if model == "gfs":
+            return ("UGRD_10m",), ("VGRD_10m",), "10m"
+        return ("u10", "10u", "u10m"), ("v10", "10v", "v10m"), "10m"
 
+    try:
+        pressure = int(level.replace("hpa", ""))
+    except ValueError as exc:
+        raise ValueError(f"Unsupported wind level: {level}") from exc
+    if pressure not in PROFILE_VARS:
+        raise ValueError(f"Unsupported wind level: {level}")
+    if model == "gfs":
+        return (f"UGRD_{pressure}",), (f"VGRD_{pressure}",), f"{pressure} hPa"
+    return (f"u{pressure}", f"u_isobaricInhPa_{pressure}"), (f"v{pressure}", f"v_isobaricInhPa_{pressure}"), f"{pressure} hPa"
+
+
+def load_wind_components(model: str, step: int, level: str = "10m") -> tuple[np.ndarray, np.ndarray, dict[str, Any], str] | None:
+    try:
+        u_names, v_names, label = wind_component_names(model, level)
+    except ValueError:
+        return None
+    u_path = find_var_file_by_names(model, u_names, step)
+    v_path = find_var_file_by_names(model, v_names, step)
+    if u_path and v_path:
+        u, meta = load_file(u_path)
+        v, _ = load_file(v_path)
+        return u, v, meta, label
+    return None
 
 def sample_wind_points(u: np.ndarray, v: np.ndarray, meta: dict[str, Any], density: int) -> list[dict[str, float]]:
     if u.ndim == 3:
@@ -620,19 +676,22 @@ def api_contours(
         "variable": var,
         "step": step,
         "units": PRESETS.get(var, {}).get("units", meta.get("units", "")),
+        "style": CONTOUR_STYLES.get(var, {"color": "#eef4f8", "label_stride": 5, "stroke_width": 1.25}),
         "contours": make_contour_segments(data, meta, contour_levels),
     }
 
 
 @app.get("/api/wind-barbs/{model}/{step}")
-def api_wind_barbs(model: str, step: int, density: int = Query(18, ge=6, le=36)):
-    loaded = load_wind_components(model, step)
+def api_wind_barbs(model: str, step: int, density: int = Query(18, ge=6, le=36), level: str = Query("10m")):
+    loaded = load_wind_components(model, step, level)
     if loaded is None:
-        raise HTTPException(404, f"No 10m wind components found for {model}/f{step:03d}")
-    u, v, meta = loaded
+        raise HTTPException(404, f"No wind components found for {model}/f{step:03d} at {level}")
+    u, v, meta, label = loaded
     return {
         "model": model,
         "step": step,
+        "level": level,
+        "label": label,
         "units": "m/s",
         "points": sample_wind_points(u, v, meta, density),
     }
@@ -767,7 +826,10 @@ def api_kogi_outlook(model: str = Query("gfs")):
     steps = available_steps(model, "precip")
     if not steps:
         raise HTTPException(404, f"No precipitation data found for {model}")
+
     outlook = []
+    peak_row: dict[str, Any] | None = None
+    wettest_town: dict[str, Any] | None = None
     for step in steps:
         loaded = load_step_data(model, "precip", step)
         if loaded is None:
@@ -778,26 +840,50 @@ def api_kogi_outlook(model: str = Query("gfs")):
         values = kogi_mask(data, meta)
         if values.size == 0:
             continue
+
         mean = float(np.nanmean(values))
         max_value = float(np.nanmax(values))
-        if max_value >= 50:
-            risk = "extreme"
-        elif max_value >= 25:
-            risk = "high"
-        elif max_value >= 10:
-            risk = "moderate"
-        elif max_value >= 1:
-            risk = "low"
-        else:
-            risk = "minimal"
-        outlook.append({
+        towns = kogi_town_values(data, meta)
+        town_peak = max(
+            (town for town in towns if town["rain_mm"] is not None),
+            key=lambda town: town["rain_mm"],
+            default=None,
+        )
+        risk = kogi_risk_for_mm(max_value)
+        row = {
             "step": step,
             "valid_time": valid_time(meta, step),
             "mean_mm": mean,
             "max_mm": max_value,
             "risk": risk,
-        })
-    return {"model": model, "region": "Kogi State", "bbox": KOGI.to_dict(), "outlook": outlook}
+            "towns": towns,
+        }
+        outlook.append(row)
+        if peak_row is None or max_value > peak_row["max_mm"]:
+            peak_row = row
+        if town_peak and (wettest_town is None or town_peak["rain_mm"] > wettest_town["rain_mm"]):
+            wettest_town = {**town_peak, "step": step, "valid_time": row["valid_time"]}
+
+    if not outlook:
+        raise HTTPException(404, f"No Kogi precipitation values found for {model}")
+
+    highest_risk = max((row["risk"] for row in outlook), key=lambda risk: KOGI_RISK_RANK[risk])
+    summary = {
+        "highest_risk": highest_risk,
+        "peak_step": peak_row["step"] if peak_row else None,
+        "peak_valid_time": peak_row["valid_time"] if peak_row else None,
+        "peak_max_mm": peak_row["max_mm"] if peak_row else None,
+        "wettest_town": wettest_town,
+    }
+    return {
+        "model": model,
+        "region": "Kogi State",
+        "bbox": KOGI.to_dict(),
+        "thresholds": KOGI_RISK_THRESHOLDS,
+        "summary": summary,
+        "towns": list(KOGI_TOWNS.values()),
+        "outlook": outlook,
+    }
 
 
 if __name__ == "__main__":
