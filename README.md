@@ -56,21 +56,34 @@ http://127.0.0.1:8000
 
 ## GFS Workflow
 
-Download fields:
+For the common surface weather map fields, use the batch shortcut:
 
 ```powershell
-.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --var APCP --level surface
-.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --var TMP --level "2 m above ground"
-.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --var DPT --level "2 m above ground"
-.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --var RH --level "2 m above ground"
-.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --var UGRD --level "10 m above ground"
-.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --var VGRD --level "10 m above ground"
+.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --surface-defaults
 ```
 
-Preprocess fields:
+For the first useful profile and Skew-T pressure levels, use:
 
 ```powershell
-.\point\Scripts\python.exe scripts\preprocess_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --vars APCP TMP DPT RH UGRD VGRD
+.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --profile-basic
+```
+
+You can also request custom pressure-level fields directly:
+
+```powershell
+.\point\Scripts\python.exe download_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --vars TMP RH UGRD VGRD HGT --levels 850 700 500
+```
+
+Preprocess surface fields:
+
+```powershell
+.\point\Scripts\python.exe scripts\preprocess_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --vars APCP TMP DPT RH UGRD VGRD PRMSL
+```
+
+Preprocess profile fields:
+
+```powershell
+.\point\Scripts\python.exe scripts\preprocess_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 --vars TMP RH UGRD VGRD HGT --levels 850 700 500
 ```
 
 Output goes to:
@@ -79,6 +92,12 @@ Output goes to:
 data/preprocessed/GFS/2026072018/
 ```
 
+Verify profile endpoints after preprocessing:
+
+```text
+http://127.0.0.1:8000/api/profile?model=gfs&step=3&lat=7.8&lon=6.74
+http://127.0.0.1:8000/api/skewt?model=gfs&step=3&lat=7.8&lon=6.74
+```
 ## ECMWF Workflow
 
 Start small first. The ECMWF downloader writes separate surface and pressure-level GRIB files for each step.

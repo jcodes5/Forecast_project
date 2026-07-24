@@ -21,19 +21,31 @@ Do not expand ECMWF to many variables until the small test works.
 
 Goal: make the Point Forecast profile and Skew-T panels useful.
 
-Recommended first levels:
+Downloader support is now prepared. Use the shortcut below for the first useful pressure-level dataset:
 
-- 850 hPa
-- 700 hPa
-- 500 hPa
+```powershell
+.\point\Scripts\python.exe download_gfs.py --date YYYYMMDD --cycle HH --hours 3 6 9 12 --profile-basic
+```
 
-Recommended variables:
+This downloads:
 
 - `TMP`
 - `RH`
 - `UGRD`
 - `VGRD`
 - `HGT`
+
+At these levels:
+
+- 850 hPa
+- 700 hPa
+- 500 hPa
+
+Then preprocess the same fields:
+
+```powershell
+.\point\Scripts\python.exe scripts\preprocess_gfs.py --date YYYYMMDD --cycle HH --hours 3 6 9 12 --vars TMP RH UGRD VGRD HGT --levels 850 700 500
+```
 
 After preprocessing, check:
 
@@ -42,6 +54,7 @@ After preprocessing, check:
 /api/skewt?model=gfs&step=3&lat=7.8&lon=6.74
 ```
 
+If these endpoints return pressure levels with temperature, humidity, wind, and height values, move to step 3.
 ## 3. Improve The Skew-T View
 
 Goal: move from a simple profile chart to a more recognizable meteorological chart.
