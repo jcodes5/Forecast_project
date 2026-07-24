@@ -1,45 +1,18 @@
 #!/usr/bin/env python3
 """
-Preprocess ECMWF HRES GRIB2 files into Nigeria-cropped float32 numpy arrays + JSON metadata.
+Preprocess ECMWF HRES Open Data GRIB files into Nigeria-cropped arrays.
 
-Output structure:
+Reads files produced by scripts/download_ecmwf.py:
+
+  data/raw/ecmwf-hres/YYYYMMDD/HH/ecmwf_hres_YYYYMMDD_HH_f003_sfc.grib2
+  data/raw/ecmwf-hres/YYYYMMDD/HH/ecmwf_hres_YYYYMMDD_HH_f003_pl.grib2
+
+Outputs server-readable arrays under:
+
   data/preprocessed/ecmwf-hres/YYYYMMDDHH/
-    ├── t2m.npy + t2m.json
-    ├── d2m.npy + d2m.json
-    ├── tp.npy  + tp.json
-    ├── prmsl.npy + prmsl.json
-    ├── wind10m.npy + wind10m.json   # 2-component (u,v)
-    ├── t850.npy + t850.json
-    ├── t700.npy + t700.json
-    ├── t500.npy + t500.json
-    ├── t300.npy + t300.json
-    ├── t200.npy + t200.json
-    ├── q850.npy + q850.json         # specific humidity
-    ├── q700.npy + q700.json
-    ├── q500.npy + q500.json
-    ├── rh850.npy + rh850.json       # relative humidity
-    ├── rh700.npy + rh700.json
-    ├── rh500.npy + rh500.json
-    ├── u850.npy + u850.json         # wind components
-    ├── v850.npy + v850.json
-    ├── u700.npy + u700.json
-    ├── v700.npy + v700.json
-    ├── u500.npy + u500.json
-    ├── v500.npy + v500.json
-    ├── u300.npy + u300.json
-    ├── v300.npy + v300.json
-    ├── u200.npy + u200.json
-    ├── v200.npy + v200.json
-    ├── z850.npy + z850.json         # geopotential height
-    ├── z700.npy + z700.json
-    ├── z500.npy + z500.json
-    ├── z300.npy + z300.json
-    ├── z200.npy + z200.json
-    └── cape.npy + cape.json
 
-Usage:
-  python data_handlers/preprocess_ecmwf.py --date 20260720 --cycle 00 --steps 0 240
-  python data_handlers/preprocess_ecmwf.py --date 20260720 --cycle 00 --steps 0 3 6 9 12 24 48 72
+Example:
+  python data_handlers/preprocess_ecmwf.py --date 20260720 --cycle 18 --steps 3 6 9 12
 """
 
 from __future__ import annotations
@@ -47,375 +20,331 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any
 
-import cfgrib
 import numpy as np
-import xarray as xr
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from data_handlers.nigeria_bbox import NIGERIA  # noqa: E402
+
 RAW_DIR = PROJECT_ROOT / "data" / "raw" / "ecmwf-hres"
 OUT_DIR = PROJECT_ROOT / "data" / "preprocessed" / "ecmwf-hres"
-
-# Import shared Nigeria bbox
-sys.path.insert(0, str(PROJECT_ROOT / "data_handlers"))
-from nigeria_bbox import NIGERIA, nigeria_grid_indices  # noqa: E402
-
 MISSING = -9999.0
 
-# Variable mapping: ECMWF GRIB shortName -> our output name + metadata
-VARIABLES = {
-    # Surface (single level)
-    "2t":     {"out": "t2m",     "desc": "2m Temperature",         "units": "K",      "level": "surface"},
-    "2d":     {"out": "d2m",     "desc": "2m Dewpoint",            "units": "K",      "level": "surface"},
-    "tp":     {"out": "tp",      "desc": "Total Precipitation",    "units": "m",      "level": "surface"},
-    "msl":    {"out": "prmsl",   "desc": "Mean Sea Level Pressure","units": "Pa",     "level": "surface"},
-    "10u":    {"out": "u10",     "desc": "10m U Wind",             "units": "m/s",    "level": "surface", "wind": "u"},
-    "10v":    {"out": "v10",     "desc": "10m V Wind",             "units": "m/s",    "level": "surface", "wind": "v"},
-    "cape":   {"out": "cape",    "desc": "CAPE",                   "units": "J/kg",   "level": "surface"},
 
-    # Pressure levels (isobaricInhPa)
-    "t":      {"out": "t",       "desc": "Temperature",            "units": "K",      "level": "pl"},
-    "q":      {"out": "q",       "desc": "Specific Humidity",      "units": "kg/kg",  "level": "pl"},
-    "r":      {"out": "rh",      "desc": "Relative Humidity",      "units": "%",      "level": "pl"},
-    "u":      {"out": "u",       "desc": "U Wind",                 "units": "m/s",    "level": "pl", "wind": "u"},
-    "v":      {"out": "v",       "desc": "V Wind",                 "units": "m/s",    "level": "pl", "wind": "v"},
-    "z":      {"out": "z",       "desc": "Geopotential",           "units": "m^2/s^2","level": "pl"},
-}
+@dataclass(frozen=True)
+class SurfaceSpec:
+    short_names: tuple[str, ...]
+    output_name: str
+    description: str
+    units: str
+    type_of_level: str | None = None
+    level: int | None = None
 
-# Levels we want for each pressure-level variable
+
+@dataclass(frozen=True)
+class PressureSpec:
+    short_names: tuple[str, ...]
+    prefix: str
+    description: str
+    units: str
+
+
+SURFACE_SPECS = [
+    SurfaceSpec(("2t", "t2m"), "t2m", "2m temperature", "K", "heightAboveGround", 2),
+    SurfaceSpec(("2d", "d2m"), "d2m", "2m dew point", "K", "heightAboveGround", 2),
+    SurfaceSpec(("tp",), "tp", "Total precipitation", "m", "surface"),
+    SurfaceSpec(("msl", "prmsl"), "prmsl", "Mean sea level pressure", "Pa", "meanSea"),
+    SurfaceSpec(("10u", "u10"), "u10", "10m U wind", "m/s", "heightAboveGround", 10),
+    SurfaceSpec(("10v", "v10"), "v10", "10m V wind", "m/s", "heightAboveGround", 10),
+    SurfaceSpec(("cape",), "cape", "CAPE", "J/kg", "surface"),
+]
+
+PRESSURE_SPECS = [
+    PressureSpec(("t",), "t", "Temperature", "K"),
+    PressureSpec(("q",), "q", "Specific humidity", "kg/kg"),
+    PressureSpec(("r",), "rh", "Relative humidity", "%"),
+    PressureSpec(("u",), "u", "U wind", "m/s"),
+    PressureSpec(("v",), "v", "V wind", "m/s"),
+    PressureSpec(("z",), "z", "Geopotential", "m^2/s^2"),
+]
+
 PRESSURE_LEVELS = [1000, 925, 850, 700, 500, 300, 250, 200]
 
-# Output variable names for pressure levels (e.g., t850, rh700, u500)
-PL_OUTPUT_NAMES = {
-    "t":   lambda lev: f"t{lev}",
-    "q":   lambda lev: f"q{lev}",
-    "rh":  lambda lev: f"rh{lev}",
-    "u":   lambda lev: f"u{lev}",
-    "v":   lambda lev: f"v{lev}",
-    "z":   lambda lev: f"z{lev}",
-}
 
-
-def crop_to_nigeria(da: xr.DataArray) -> xr.DataArray:
-    """Crop DataArray to Nigeria bounding box using grid indices."""
-    lat_slice, lon_slice = nigeria_grid_indices(0.25)
-
-    # Handle both (lat, lon) and (time, lat, lon) etc.
-    dims = da.dims
-    if "latitude" in dims and "longitude" in dims:
-        return da.isel(latitude=lat_slice, longitude=lon_slice)
-    elif "lat" in dims and "lon" in dims:
-        return da.isel(lat=lat_slice, lon=lon_slice)
-    else:
-        # Try to find lat/lon dims
-        lat_dim = next((d for d in dims if "lat" in d.lower()), None)
-        lon_dim = next((d for d in dims if "lon" in d.lower()), None)
-        if lat_dim and lon_dim:
-            return da.isel(**{lat_dim: lat_slice, lon_dim: lon_slice})
-        raise ValueError(f"Cannot find lat/lon dims in {dims}")
-
-
-def kelvin_to_celsius(k: float | np.ndarray) -> float | np.ndarray:
-    return k - 273.15
-
-
-def pa_to_hpa(pa: float | np.ndarray) -> float | np.ndarray:
-    return pa / 100.0
-
-
-def geopotential_to_gpm(z: float | np.ndarray) -> float | np.ndarray:
-    """Convert geopotential (m^2/s^2) to geopotential meters (gpm)."""
-    return z / 9.80665
-
-
-def specific_humidity_to_rh(q: np.ndarray, t: np.ndarray, p: float) -> np.ndarray:
-    """
-    Convert specific humidity (kg/kg) + temperature (K) + pressure (hPa)
-    to relative humidity (%).
-    """
-    # Saturation vapor pressure over water (Teten's formula)
-    t_c = t - 273.15
-    es = 6.112 * np.exp(17.67 * t_c / (t_c + 243.5))  # hPa
-    # Actual vapor pressure from specific humidity
-    # q = 0.622 * e / (p - 0.378 * e)  =>  e = q * p / (0.622 + 0.378 * q)
-    e = q * p / (0.622 + 0.378 * q)
-    rh = 100.0 * e / es
-    return np.clip(rh, 0, 100)
-
-
-def open_grib_dataset(grib_path: Path, filter_keys: dict) -> Optional[xr.Dataset]:
-    """Open GRIB file with cfgrib, return None if not found."""
+def import_cfgrib():
     try:
-        return cfgrib.open_dataset(str(grib_path), filter_by_keys=filter_keys)
-    except Exception:
+        import cfgrib
+        return cfgrib
+    except Exception as exc:
+        raise RuntimeError(
+            "cfgrib/ecCodes is not ready. Install native ecCodes with conda-forge "
+            "or run preprocessing in WSL2, then rerun this script."
+        ) from exc
+
+
+def remove_cfgrib_cache(grib_path: Path) -> None:
+    for cache in grib_path.parent.glob(f"{grib_path.name}.*.idx"):
+        try:
+            cache.unlink()
+        except OSError:
+            pass
+
+
+def first_data_array(dataset):
+    if dataset is None or not dataset.data_vars:
         return None
+    return dataset[next(iter(dataset.data_vars))]
 
 
-def process_surface_file(grib_path: Path, date: str, cycle: str, step: int) -> dict:
-    """Process surface-level variables from a single GRIB file."""
-    results = {}
+def open_dataset(grib_path: Path, short_names: tuple[str, ...], type_of_level: str | None = None, level: int | None = None):
+    cfgrib = import_cfgrib()
+    remove_cfgrib_cache(grib_path)
+    attempts: list[dict[str, Any]] = []
+    for short_name in short_names:
+        keys: dict[str, Any] = {"shortName": short_name}
+        if type_of_level:
+            keys["typeOfLevel"] = type_of_level
+        if level is not None:
+            keys["level"] = level
+        attempts.append(keys)
+        attempts.append({"shortName": short_name})
 
-    for grib_name, meta in VARIABLES.items():
-        if meta["level"] != "surface":
+    for keys in attempts:
+        try:
+            ds = cfgrib.open_dataset(str(grib_path), filter_by_keys=keys, indexpath="")
+            if ds.data_vars:
+                return ds
+            ds.close()
+        except Exception:
             continue
+    return None
 
-        ds = open_grib_dataset(grib_path, {"shortName": grib_name, "typeOfLevel": "surface"})
-        if ds is None or grib_name not in ds:
-            print(f"  [step {step:03d}] WARNING: {grib_name} not found in {grib_path.name}")
+
+def lat_lon_names(da) -> tuple[str, str]:
+    lat_name = next((name for name in da.coords if "lat" in name.lower()), None)
+    lon_name = next((name for name in da.coords if "lon" in name.lower()), None)
+    if not lat_name or not lon_name:
+        raise ValueError(f"Cannot find latitude/longitude coordinates in {list(da.coords)}")
+    return lat_name, lon_name
+
+
+def squeeze_to_grid(da) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    lat_name, lon_name = lat_lon_names(da)
+    lats = np.asarray(da[lat_name].values, dtype=np.float32)
+    lons = np.asarray(da[lon_name].values, dtype=np.float32)
+    data = np.asarray(da.values, dtype=np.float32)
+    data = np.squeeze(data)
+    if data.ndim != 2:
+        raise ValueError(f"Expected 2D field after squeeze, got {data.shape}")
+    return data, lats, lons
+
+
+def crop_to_nigeria(data: np.ndarray, lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    lons_norm = np.where(lons > 180, lons - 360, lons)
+    lat_mask = (lats >= NIGERIA.lat_min) & (lats <= NIGERIA.lat_max)
+    lon_mask = (lons_norm >= NIGERIA.lon_min) & (lons_norm <= NIGERIA.lon_max)
+    if not lat_mask.any() or not lon_mask.any():
+        raise ValueError("Nigeria crop produced no grid cells")
+    lat_idx = np.where(lat_mask)[0]
+    lon_idx = np.where(lon_mask)[0]
+    return lats[lat_idx], lons_norm[lon_idx], data[np.ix_(lat_idx, lon_idx)].astype(np.float32)
+
+
+def convert_units(data: np.ndarray, units: str) -> tuple[np.ndarray, str]:
+    if units == "K":
+        return data - 273.15, "degC"
+    if units == "Pa":
+        return data / 100.0, "hPa"
+    if units == "m":
+        return data * 1000.0, "mm"
+    if units == "m^2/s^2":
+        return data / 9.80665, "gpm"
+    return data, units
+
+
+def valid_time_for(da, step: int) -> str | None:
+    if "valid_time" in da.coords:
+        return str(da.valid_time.values)
+    return None
+
+
+def make_entry(data: np.ndarray, lats: np.ndarray, lons: np.ndarray, variable: str, description: str, units: str, date: str, cycle: str, step: int, valid_time: str | None, source_file: str, level: str) -> dict[str, Any]:
+    data = np.nan_to_num(data.astype(np.float32), nan=MISSING)
+    return {
+        "data": data,
+        "meta": {
+            "source_file": source_file,
+            "variable": variable,
+            "description": description,
+            "units": units,
+            "level": level,
+            "date": date,
+            "cycle": cycle,
+            "run": f"{date}{cycle}",
+            "forecast_hour": step,
+            "step_hours": step,
+            "valid_time": valid_time,
+            "lat_min": float(lats.min()),
+            "lat_max": float(lats.max()),
+            "lon_min": float(lons.min()),
+            "lon_max": float(lons.max()),
+            "shape": list(data.shape),
+            "dtype": "float32",
+            "missing_value": MISSING,
+            "data_min": float(np.nanmin(data)),
+            "data_max": float(np.nanmax(data)),
+            "data_mean": float(np.nanmean(data)),
+        },
+    }
+
+
+def process_surface_file(grib_path: Path, date: str, cycle: str, step: int) -> dict[str, dict[str, Any]]:
+    results: dict[str, dict[str, Any]] = {}
+    for spec in SURFACE_SPECS:
+        ds = open_dataset(grib_path, spec.short_names, spec.type_of_level, spec.level)
+        da = first_data_array(ds)
+        if da is None:
+            print(f"    missing surface {spec.output_name}")
             continue
-
-        da = ds[grib_name]
-        da_cropped = crop_to_nigeria(da)
-
-        # Convert units
-        out_name = meta["out"]
-        if meta["units"] == "K":
-            data = kelvin_to_celsius(da_cropped.values).astype(np.float32)
-            units = "°C"
-        elif meta["units"] == "Pa":
-            data = pa_to_hpa(da_cropped.values).astype(np.float32)
-            units = "hPa"
-        elif meta["units"] == "m":
-            # Accumulated precipitation in meters -> mm
-            data = (da_cropped.values * 1000).astype(np.float32)
-            units = "mm"
-        else:
-            data = da_cropped.values.astype(np.float32)
-            units = meta["units"]
-
-        # Replace NaN with missing value
-        data = np.nan_to_num(data, nan=MISSING)
-
-        results[out_name] = {
-            "data": data,
-            "meta": {
-                "variable": out_name,
-                "description": meta["desc"],
-                "units": units,
-                "level": "surface",
-                "step_hours": step,
-                "valid_time": str(da_cropped.valid_time.values) if "valid_time" in da_cropped.coords else None,
-            }
-        }
-
-        # Handle wind components - combine into single wind variable later
-        if "wind" in meta:
-            results[out_name]["meta"]["wind_component"] = meta["wind"]
-
+        try:
+            data, lats, lons = squeeze_to_grid(da)
+            lats_c, lons_c, data_c = crop_to_nigeria(data, lats, lons)
+            data_c, units = convert_units(data_c, spec.units)
+            results[spec.output_name] = make_entry(data_c, lats_c, lons_c, spec.output_name, spec.description, units, date, cycle, step, valid_time_for(da, step), grib_path.name, "surface")
+        finally:
+            ds.close()
     return results
 
 
-def process_pressure_level_file(grib_path: Path, date: str, cycle: str, step: int) -> dict:
-    """Process pressure-level variables from a single GRIB file."""
-    results = {}
+def level_coord_name(da) -> str | None:
+    for name in ("isobaricInhPa", "level"):
+        if name in da.coords or name in da.dims:
+            return name
+    return next((name for name in da.coords if "isobaric" in name.lower()), None)
 
-    for grib_name, meta in VARIABLES.items():
-        if meta["level"] != "pl":
+
+def process_pressure_file(grib_path: Path, date: str, cycle: str, step: int) -> dict[str, dict[str, Any]]:
+    results: dict[str, dict[str, Any]] = {}
+    for spec in PRESSURE_SPECS:
+        ds = open_dataset(grib_path, spec.short_names, "isobaricInhPa")
+        da = first_data_array(ds)
+        if da is None:
+            print(f"    missing pressure {spec.prefix}")
             continue
-
-        ds = open_grib_dataset(grib_path, {"shortName": grib_name, "typeOfLevel": "isobaricInhPa"})
-        if ds is None or grib_name not in ds:
-            continue
-
-        da = ds[grib_name]  # dims: (time, level, latitude, longitude)
-
-        # Iterate over pressure levels
-        for lev in PRESSURE_LEVELS:
-            if lev not in da.level.values:
+        try:
+            level_name = level_coord_name(da)
+            if not level_name:
+                print(f"    no level coordinate for {spec.prefix}")
                 continue
-
-            da_lev = da.sel(level=lev)
-            da_cropped = crop_to_nigeria(da_lev)
-
-            out_name = PL_OUTPUT_NAMES[meta["out"]](lev)
-
-            # Unit conversions
-            if meta["units"] == "K":
-                data = kelvin_to_celsius(da_cropped.values).astype(np.float32)
-                units = "°C"
-            elif meta["units"] == "kg/kg":
-                data = da_cropped.values.astype(np.float32)
-                units = "kg/kg"
-            elif meta["units"] == "%":
-                data = da_cropped.values.astype(np.float32)
-                units = "%"
-            elif meta["units"] == "m/s":
-                data = da_cropped.values.astype(np.float32)
-                units = "m/s"
-            elif meta["units"] == "m^2/s^2":
-                data = geopotential_to_gpm(da_cropped.values).astype(np.float32)
-                units = "gpm"
-            else:
-                data = da_cropped.values.astype(np.float32)
-                units = meta["units"]
-
-            data = np.nan_to_num(data, nan=MISSING)
-
-            results[out_name] = {
-                "data": data,
-                "meta": {
-                    "variable": out_name,
-                    "description": f"{meta['desc']} at {lev} hPa",
-                    "units": units,
-                    "level": f"{lev} hPa",
-                    "step_hours": step,
-                    "valid_time": str(da_cropped.valid_time.values) if "valid_time" in da_cropped.coords else None,
-                }
-            }
-
+            available = set(int(v) for v in np.asarray(da[level_name].values).ravel())
+            for level in PRESSURE_LEVELS:
+                if level not in available:
+                    continue
+                da_level = da.sel({level_name: level})
+                data, lats, lons = squeeze_to_grid(da_level)
+                lats_c, lons_c, data_c = crop_to_nigeria(data, lats, lons)
+                data_c, units = convert_units(data_c, spec.units)
+                name = f"{spec.prefix}{level}"
+                results[name] = make_entry(data_c, lats_c, lons_c, name, f"{spec.description} at {level} hPa", units, date, cycle, step, valid_time_for(da_level, step), grib_path.name, f"{level} hPa")
+        finally:
+            ds.close()
     return results
 
 
-def combine_wind_components(results: dict) -> dict:
-    """Combine u/v wind components into single wind variables with magnitude/direction."""
-    combined = {}
-
-    # Surface wind
-    if "u10" in results and "v10" in results:
-        u = results["u10"]["data"]
-        v = results["v10"]["data"]
-        speed = np.sqrt(u**2 + v**2)
-        direction = (270 - np.degrees(np.arctan2(v, u))) % 360  # meteorological convention
-        combined["wind10m"] = {
-            "data": np.stack([u, v], axis=0).astype(np.float32),  # (2, lat, lon)
-            "meta": {
-                "variable": "wind10m",
-                "description": "10m Wind (U, V components)",
-                "units": "m/s",
-                "level": "surface",
-                "components": ["u", "v"],
-                "step_hours": results["u10"]["meta"]["step_hours"],
-                "valid_time": results["u10"]["meta"]["valid_time"],
-            }
+def combine_winds(results: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    combined: dict[str, dict[str, Any]] = {}
+    pairs = [("u10", "v10", "wind10m")]
+    pairs.extend((f"u{level}", f"v{level}", f"wind{level}") for level in PRESSURE_LEVELS)
+    for u_name, v_name, out_name in pairs:
+        if u_name not in results or v_name not in results:
+            continue
+        u = results[u_name]["data"]
+        v = results[v_name]["data"]
+        speed = np.sqrt(u * u + v * v).astype(np.float32)
+        base = dict(results[u_name]["meta"])
+        combined[out_name] = {
+            "data": np.stack([u, v], axis=0).astype(np.float32),
+            "meta": {**base, "variable": out_name, "description": f"{out_name} U/V wind components", "components": ["u", "v"]},
         }
-        combined["wind10m_speed"] = {
-            "data": speed.astype(np.float32),
-            "meta": {
-                "variable": "wind10m_speed",
-                "description": "10m Wind Speed",
-                "units": "m/s",
-                "level": "surface",
-                "step_hours": results["u10"]["meta"]["step_hours"],
-                "valid_time": results["u10"]["meta"]["valid_time"],
-            }
+        combined[f"{out_name}_speed"] = {
+            "data": speed,
+            "meta": {**base, "variable": f"{out_name}_speed", "description": f"{out_name} wind speed", "units": "m/s", "shape": list(speed.shape), "data_min": float(np.nanmin(speed)), "data_max": float(np.nanmax(speed)), "data_mean": float(np.nanmean(speed))},
         }
-
-    # Pressure level winds
-    for lev in PRESSURE_LEVELS:
-        u_key = f"u{lev}"
-        v_key = f"v{lev}"
-        if u_key in results and v_key in results:
-            u = results[u_key]["data"]
-            v = results[v_key]["data"]
-            speed = np.sqrt(u**2 + v**2)
-            direction = (270 - np.degrees(np.arctan2(v, u))) % 360
-            combined[f"wind{lev}"] = {
-                "data": np.stack([u, v], axis=0).astype(np.float32),
-                "meta": {
-                    "variable": f"wind{lev}",
-                    "description": f"{lev} hPa Wind (U, V)",
-                    "units": "m/s",
-                    "level": f"{lev} hPa",
-                    "components": ["u", "v"],
-                    "step_hours": results[u_key]["meta"]["step_hours"],
-                    "valid_time": results[u_key]["meta"]["valid_time"],
-                }
-            }
-            combined[f"wind{lev}_speed"] = {
-                "data": speed.astype(np.float32),
-                "meta": {
-                    "variable": f"wind{lev}_speed",
-                    "description": f"{lev} hPa Wind Speed",
-                    "units": "m/s",
-                    "level": f"{lev} hPa",
-                    "step_hours": results[u_key]["meta"]["step_hours"],
-                    "valid_time": results[u_key]["meta"]["valid_time"],
-                }
-            }
-
     return combined
 
 
-def save_step_results(results: dict, out_dir: Path, date: str, cycle: str, step: int):
-    """Save all variables for a single forecast step."""
+def save_results(results: dict[str, dict[str, Any]], out_dir: Path, step: int) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
+    for name, entry in sorted(results.items()):
+        npy_path = out_dir / f"{name}_f{step:03d}.npy"
+        json_path = npy_path.with_suffix(".json")
+        np.save(npy_path, entry["data"])
+        json_path.write_text(json.dumps(entry["meta"], indent=2))
+        print(f"    saved {npy_path.name}: {entry['data'].shape}")
 
-    for var_name, var_data in results.items():
-        npy_path = out_dir / f"{var_name}_f{step:03d}.npy"
-        json_path = out_dir / f"{var_name}_f{step:03d}.json"
 
-        np.save(npy_path, var_data["data"])
-
-        meta = var_data["meta"]
-        meta.update({
-            "source_file": f"ecmwf_hres_{date}_{cycle}_{step:03d}.grib2",
-            "date": date,
-            "cycle": cycle,
-            "forecast_hour": step,
-            "nlat": var_data["data"].shape[-2] if var_data["data"].ndim >= 2 else 1,
-            "nlon": var_data["data"].shape[-1] if var_data["data"].ndim >= 1 else 1,
-            "lat_min": float(NIGERIA.lat_min),
-            "lat_max": float(NIGERIA.lat_max),
-            "lon_min": float(NIGERIA.lon_min),
-            "lon_max": float(NIGERIA.lon_max),
-            "missing_value": MISSING,
-        })
-        json_path.write_text(json.dumps(meta, indent=2))
-
-        print(f"  [f{step:03d}] {var_name}: {var_data['data'].shape} -> {npy_path.name}")
+def step_files(raw_dir: Path, date: str, cycle: str, step: int) -> tuple[Path | None, Path | None, Path | None]:
+    sfc = raw_dir / f"ecmwf_hres_{date}_{cycle}_f{step:03d}_sfc.grib2"
+    pl = raw_dir / f"ecmwf_hres_{date}_{cycle}_f{step:03d}_pl.grib2"
+    legacy = raw_dir / f"ecmwf_hres_{date}_{cycle}_{step:03d}.grib2"
+    return (sfc if sfc.exists() else None, pl if pl.exists() else None, legacy if legacy.exists() else None)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--date", required=True, help="YYYYMMDD")
     ap.add_argument("--cycle", required=True, help="00/06/12/18")
-    ap.add_argument("--steps", nargs="+", type=int, required=True,
-                    help="Forecast hours to process (e.g., 0 3 6 9 12 24 48 72)")
+    ap.add_argument("--steps", nargs="+", type=int, required=True, help="Forecast hours")
     args = ap.parse_args()
 
     date = args.date
-    cycle = args.cycle
-    steps = sorted(args.steps)
-
+    cycle = args.cycle.zfill(2)
     raw_dir = RAW_DIR / date / cycle
     out_dir = OUT_DIR / f"{date}{cycle}"
 
     if not raw_dir.exists():
-        print(f"ERROR: Raw data directory not found: {raw_dir}")
+        print(f"ERROR: raw ECMWF directory not found: {raw_dir}")
         print("Run scripts/download_ecmwf.py first.")
         return 1
 
-    print(f"Processing ECMWF HRES {date} {cycle}Z -> {out_dir}")
-    print(f"Steps: {steps}")
+    print(f"Processing ECMWF HRES {date} {cycle}Z from {raw_dir} -> {out_dir}")
+    any_saved = False
 
-    for step in steps:
-        grib_file = raw_dir / f"ecmwf_hres_{date}_{cycle}_{step:03d}.grib2"
-        if not grib_file.exists():
-            print(f"  [f{step:03d}] SKIP: {grib_file.name} not found")
+    for step in sorted(args.steps):
+        print(f"  [f{step:03d}]")
+        sfc_path, pl_path, legacy_path = step_files(raw_dir, date, cycle, step)
+        if not sfc_path and not pl_path and not legacy_path:
+            print("    no GRIB files found")
             continue
 
-        print(f"  [f{step:03d}] Processing {grib_file.name}...")
+        results: dict[str, dict[str, Any]] = {}
+        if sfc_path:
+            results.update(process_surface_file(sfc_path, date, cycle, step))
+        elif legacy_path:
+            results.update(process_surface_file(legacy_path, date, cycle, step))
 
-        # Process surface variables
-        surface_results = process_surface_file(grib_file, date, cycle, step)
+        if pl_path:
+            results.update(process_pressure_file(pl_path, date, cycle, step))
+        elif legacy_path:
+            results.update(process_pressure_file(legacy_path, date, cycle, step))
 
-        # Process pressure level variables
-        pl_results = process_pressure_level_file(grib_file, date, cycle, step)
+        results.update(combine_winds(results))
+        if results:
+            save_results(results, out_dir, step)
+            any_saved = True
+        else:
+            print("    no fields decoded")
 
-        # Combine all
-        all_results = {**surface_results, **pl_results}
-
-        # Combine wind components
-        wind_results = combine_wind_components(all_results)
-        all_results.update(wind_results)
-
-        # Save
-        save_step_results(all_results, out_dir, date, cycle, step)
-
-    print(f"\nDone. Output in {out_dir}")
+    if not any_saved:
+        print("Nothing preprocessed successfully.")
+        return 1
+    print(f"Done. Output in {out_dir}")
     return 0
 
 

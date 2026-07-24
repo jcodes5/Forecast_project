@@ -1,0 +1,29 @@
+{
+  "source_file": "TMP_700_mb_f003.grib2",
+  "variable": "TMP_700",
+  "description": "TMP at 700 hPa",
+  "units": "degC",
+  "source_units": "K",
+  "grib_name": "Temperature",
+  "level_type": "isobaricInhPa",
+  "level_value": 700,
+  "date": "20260720",
+  "cycle": "18",
+  "run": "2026072018",
+  "forecast_hour": 3,
+  "step_hours": 3.0,
+  "valid_time": "2026-07-20T21:00:00.000000000",
+  "lat_min": 3.0,
+  "lat_max": 15.0,
+  "lon_min": 1.5,
+  "lon_max": 15.5,
+  "shape": [
+    49,
+    57
+  ],
+  "dtype": "float32",
+  "missing_value": -9999.0,
+  "data_min": 8.313262939453125,
+  "data_max": 12.623260498046875,
+  "data_mean": 10.42567253112793
+}

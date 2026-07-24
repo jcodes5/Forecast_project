@@ -1,0 +1,29 @@
+{
+  "source_file": "TMP_500_mb_f006.grib2",
+  "variable": "TMP_500",
+  "description": "TMP at 500 hPa",
+  "units": "degC",
+  "source_units": "K",
+  "grib_name": "Temperature",
+  "level_type": "isobaricInhPa",
+  "level_value": 500,
+  "date": "20260720",
+  "cycle": "18",
+  "run": "2026072018",
+  "forecast_hour": 6,
+  "step_hours": 6.0,
+  "valid_time": "2026-07-21T00:00:00.000000000",
+  "lat_min": 3.0,
+  "lat_max": 15.0,
+  "lon_min": 1.5,
+  "lon_max": 15.5,
+  "shape": [
+    49,
+    57
+  ],
+  "dtype": "float32",
+  "missing_value": -9999.0,
+  "data_min": -7.019500732421875,
+  "data_max": -2.829498291015625,
+  "data_mean": -5.669081211090088
+}

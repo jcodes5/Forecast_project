@@ -1,0 +1,29 @@
+{
+  "source_file": "UGRD_850_mb_f003.grib2",
+  "variable": "WIND_850_speed",
+  "description": "WIND_850 wind speed",
+  "units": "m/s",
+  "source_units": "m s**-1",
+  "grib_name": "U component of wind",
+  "level_type": "isobaricInhPa",
+  "level_value": 850,
+  "date": "20260720",
+  "cycle": "18",
+  "run": "2026072018",
+  "forecast_hour": 3,
+  "step_hours": 3.0,
+  "valid_time": "2026-07-20T21:00:00.000000000",
+  "lat_min": 3.0,
+  "lat_max": 15.0,
+  "lon_min": 1.5,
+  "lon_max": 15.5,
+  "shape": [
+    49,
+    57
+  ],
+  "dtype": "float32",
+  "missing_value": -9999.0,
+  "data_min": -9.487565994262695,
+  "data_max": 3.4624340534210205,
+  "data_mean": -1.911547303199768
+}

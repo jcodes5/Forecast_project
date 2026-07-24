@@ -1,0 +1,29 @@
+{
+  "source_file": "UGRD_10_m_above_ground_f003.grib2",
+  "variable": "WIND_10m_speed",
+  "description": "WIND_10m wind speed",
+  "units": "m/s",
+  "source_units": "m s**-1",
+  "grib_name": "10 metre U wind component",
+  "level_type": "heightAboveGround",
+  "level_value": 10,
+  "date": "20260720",
+  "cycle": "18",
+  "run": "2026072018",
+  "forecast_hour": 3,
+  "step_hours": 3.0,
+  "valid_time": "2026-07-20T21:00:00.000000000",
+  "lat_min": 3.0,
+  "lat_max": 15.0,
+  "lon_min": 1.5,
+  "lon_max": 15.5,
+  "shape": [
+    49,
+    57
+  ],
+  "dtype": "float32",
+  "missing_value": -9999.0,
+  "data_min": -8.357290267944336,
+  "data_max": 5.982709884643555,
+  "data_mean": 0.6468667984008789
+}

@@ -42,18 +42,18 @@ class ModelConfig:
 
 
 MODELS: dict[str, ModelConfig] = {
-    "gfs": ModelConfig("gfs", "GFS 0.25°", ("GFS", "gfs")),
+    "gfs": ModelConfig("gfs", "GFS 0.25 deg", ("GFS", "gfs")),
     "ecmwf": ModelConfig("ecmwf", "ECMWF HRES", ("ECMWF", "ecmwf-hres", "ecmwf")),
 }
 
 PRESETS: dict[str, dict[str, Any]] = {
     "precip": {"vmin": 0, "vmax": 50, "cmap": "precip", "units": "mm", "label": "Precipitation"},
-    "temp_2m": {"vmin": 18, "vmax": 42, "cmap": "temp", "units": "°C", "label": "2m Temperature"},
-    "dewpt_2m": {"vmin": 8, "vmax": 28, "cmap": "dewpoint", "units": "°C", "label": "2m Dew Point"},
+    "temp_2m": {"vmin": 18, "vmax": 42, "cmap": "temp", "units": "degC", "label": "2m Temperature"},
+    "dewpt_2m": {"vmin": 8, "vmax": 28, "cmap": "dewpoint", "units": "degC", "label": "2m Dew Point"},
     "rh_2m": {"vmin": 20, "vmax": 100, "cmap": "humidity", "units": "%", "label": "2m Relative Humidity"},
     "mslp": {"vmin": 996, "vmax": 1020, "cmap": "pressure", "units": "hPa", "label": "Mean Sea Level Pressure"},
     "wind_10m": {"vmin": 0, "vmax": 20, "cmap": "wind", "units": "m/s", "label": "10m Wind Speed"},
-    "temp_850": {"vmin": 8, "vmax": 30, "cmap": "temp", "units": "°C", "label": "850 hPa Temperature"},
+    "temp_850": {"vmin": 8, "vmax": 30, "cmap": "temp", "units": "degC", "label": "850 hPa Temperature"},
     "rh_850": {"vmin": 10, "vmax": 100, "cmap": "humidity", "units": "%", "label": "850 hPa Relative Humidity"},
     "hgt_500": {"vmin": 5700, "vmax": 5920, "cmap": "height", "units": "gpm", "label": "500 hPa Height"},
     "cape": {"vmin": 0, "vmax": 3000, "cmap": "cape", "units": "J/kg", "label": "CAPE"},
@@ -356,6 +356,151 @@ def kogi_mask(data: np.ndarray, meta: dict[str, Any]) -> np.ndarray:
     return region[np.isfinite(region) & (region != MISSING)]
 
 
+
+def grid_lat_lons(meta: dict[str, Any], shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    bounds = data_bounds(meta)
+    nrows, ncols = shape
+    return (
+        np.linspace(bounds.lat_max, bounds.lat_min, nrows),
+        np.linspace(bounds.lon_min, bounds.lon_max, ncols),
+    )
+
+
+def contour_levels_for(var: str, data: np.ndarray) -> list[float]:
+    valid = data[np.isfinite(data) & (data != MISSING)]
+    if not valid.size:
+        return []
+
+    data_min = float(np.nanmin(valid))
+    data_max = float(np.nanmax(valid))
+    if data_max <= data_min:
+        return []
+
+    fixed_levels = {
+        "precip": [1, 5, 10, 25, 50, 75, 100],
+        "cape": [250, 500, 1000, 1500, 2000, 3000],
+    }
+    if var in fixed_levels:
+        return [float(level) for level in fixed_levels[var] if data_min <= level <= data_max]
+
+    intervals = {
+        "temp_2m": 2,
+        "dewpt_2m": 2,
+        "temp_850": 2,
+        "mslp": 2,
+        "hgt_500": 60,
+        "rh_2m": 10,
+        "rh_850": 10,
+        "wind_10m": 5,
+    }
+    interval = intervals.get(var)
+    if interval is None:
+        preset = PRESETS.get(var, {})
+        vmin = float(preset.get("vmin", np.nanpercentile(valid, 10)))
+        vmax = float(preset.get("vmax", np.nanpercentile(valid, 90)))
+        if vmax <= vmin:
+            return []
+        return [round(float(x), 2) for x in np.linspace(vmin, vmax, 7)[1:-1]]
+
+    first = math.ceil(data_min / interval) * interval
+    last = math.floor(data_max / interval) * interval
+    if last < first:
+        return []
+    levels = list(np.arange(first, last + interval * 0.5, interval, dtype=float))
+    if len(levels) > 14:
+        step = math.ceil(len(levels) / 14)
+        levels = levels[::step]
+    return [round(float(level), 2) for level in levels]
+
+
+def edge_crossing(level: float, a: float, b: float, pa: tuple[float, float], pb: tuple[float, float]) -> tuple[float, float] | None:
+    if not (math.isfinite(a) and math.isfinite(b)) or a == MISSING or b == MISSING or a == b:
+        return None
+    if not ((a < level <= b) or (b < level <= a)):
+        return None
+    t = (level - a) / (b - a)
+    return (pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1]))
+
+
+def make_contour_segments(data: np.ndarray, meta: dict[str, Any], levels: list[float]) -> list[dict[str, Any]]:
+    if data.ndim == 3:
+        data = data[0]
+    nrows, ncols = data.shape
+    lats, lons = grid_lat_lons(meta, (nrows, ncols))
+    contours: list[dict[str, Any]] = []
+    for level in levels:
+        segments: list[list[list[float]]] = []
+        for r in range(nrows - 1):
+            lat0, lat1 = float(lats[r]), float(lats[r + 1])
+            for c in range(ncols - 1):
+                lon0, lon1 = float(lons[c]), float(lons[c + 1])
+                v00 = float(data[r, c])
+                v01 = float(data[r, c + 1])
+                v11 = float(data[r + 1, c + 1])
+                v10 = float(data[r + 1, c])
+                p00 = (lon0, lat0)
+                p01 = (lon1, lat0)
+                p11 = (lon1, lat1)
+                p10 = (lon0, lat1)
+                points = [
+                    edge_crossing(level, v00, v01, p00, p01),
+                    edge_crossing(level, v01, v11, p01, p11),
+                    edge_crossing(level, v11, v10, p11, p10),
+                    edge_crossing(level, v10, v00, p10, p00),
+                ]
+                hits = [point for point in points if point is not None]
+                if len(hits) == 2:
+                    segments.append([[hits[0][0], hits[0][1]], [hits[1][0], hits[1][1]]])
+                elif len(hits) == 4:
+                    segments.append([[hits[0][0], hits[0][1]], [hits[1][0], hits[1][1]]])
+                    segments.append([[hits[2][0], hits[2][1]], [hits[3][0], hits[3][1]]])
+        contours.append({"level": level, "segments": segments})
+    return contours
+
+
+def load_wind_components(model: str, step: int) -> tuple[np.ndarray, np.ndarray, dict[str, Any]] | None:
+    if model == "gfs":
+        u_path = find_var_file_by_names(model, ("UGRD_10m",), step)
+        v_path = find_var_file_by_names(model, ("VGRD_10m",), step)
+        if u_path and v_path:
+            u, meta = load_file(u_path)
+            v, _ = load_file(v_path)
+            return u, v, meta
+    else:
+        u_path = find_var_file_by_names(model, ("u10", "10u", "u10m"), step)
+        v_path = find_var_file_by_names(model, ("v10", "10v", "v10m"), step)
+        if u_path and v_path:
+            u, meta = load_file(u_path)
+            v, _ = load_file(v_path)
+            return u, v, meta
+        wind_path = find_var_file_by_names(model, ("wind10m",), step)
+        if wind_path:
+            wind, meta = load_file(wind_path)
+            if wind.ndim == 3 and wind.shape[0] >= 2:
+                return wind[0], wind[1], meta
+    return None
+
+
+def sample_wind_points(u: np.ndarray, v: np.ndarray, meta: dict[str, Any], density: int) -> list[dict[str, float]]:
+    if u.ndim == 3:
+        u = u[0]
+    if v.ndim == 3:
+        v = v[0]
+    nrows, ncols = u.shape
+    lats, lons = grid_lat_lons(meta, (nrows, ncols))
+    row_step = max(1, math.ceil(nrows / density))
+    col_step = max(1, math.ceil(ncols / density))
+    points: list[dict[str, float]] = []
+    for r in range(0, nrows, row_step):
+        for c in range(0, ncols, col_step):
+            uu = float(u[r, c])
+            vv = float(v[r, c])
+            if not (math.isfinite(uu) and math.isfinite(vv)) or uu == MISSING or vv == MISSING:
+                continue
+            speed = math.sqrt(uu * uu + vv * vv)
+            direction = (270 - math.degrees(math.atan2(vv, uu))) % 360
+            points.append({"lat": float(lats[r]), "lon": float(lons[c]), "u": uu, "v": vv, "speed": speed, "direction": direction})
+    return points
 def response_index() -> FileResponse | dict[str, str]:
     if (TEMPLATES_DIR / "index.html").exists():
         return FileResponse(TEMPLATES_DIR / "index.html")
@@ -447,6 +592,50 @@ def api_scale(model: str = Query("gfs"), var: str = Query("precip")):
     }
 
 
+
+@app.get("/api/contours/{model}/{var}/{step}")
+def api_contours(
+    model: str,
+    var: str,
+    step: int,
+    levels: str | None = Query(None, description="Comma-separated contour levels"),
+):
+    loaded = load_step_data(model, var, step)
+    if loaded is None:
+        raise HTTPException(404, f"No data for {model}/{var}/f{step:03d}")
+    data, meta = loaded
+    if data.ndim == 3:
+        data = data[0]
+    if levels:
+        try:
+            contour_levels = [float(part.strip()) for part in levels.split(",") if part.strip()]
+        except ValueError as exc:
+            raise HTTPException(400, "levels must be comma-separated numbers") from exc
+    else:
+        contour_levels = contour_levels_for(var, data)
+    if not contour_levels:
+        raise HTTPException(404, "No contour levels available for this field")
+    return {
+        "model": model,
+        "variable": var,
+        "step": step,
+        "units": PRESETS.get(var, {}).get("units", meta.get("units", "")),
+        "contours": make_contour_segments(data, meta, contour_levels),
+    }
+
+
+@app.get("/api/wind-barbs/{model}/{step}")
+def api_wind_barbs(model: str, step: int, density: int = Query(18, ge=6, le=36)):
+    loaded = load_wind_components(model, step)
+    if loaded is None:
+        raise HTTPException(404, f"No 10m wind components found for {model}/f{step:03d}")
+    u, v, meta = loaded
+    return {
+        "model": model,
+        "step": step,
+        "units": "m/s",
+        "points": sample_wind_points(u, v, meta, density),
+    }
 @app.get("/tiles/{model}/{var}/{step}/{z}/{x}/{y}.png")
 def get_tile(
     model: str,
@@ -615,3 +804,5 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run("tile_server:app", host="0.0.0.0", port=8000, reload=True)
+
+
