@@ -1,5 +1,7 @@
 ﻿#!/usr/bin/env python3
 """
+NOTE FOR YOU
+
 Preprocess downloaded GFS GRIB2 field files into Nigeria-cropped arrays.
 
 This script matches the downloader in the repo: `download_gfs.py` fetches one
@@ -113,11 +115,18 @@ def find_raw_file(raw_base: Path, spec: FieldSpec, fhour: int) -> Path | None:
 
 def open_first_dataset(grib_path: Path):
     try:
+        # Prefer the eccodes DLL bundled with ecmwflibs; without this, the
+        # library finder may pick a system/conda eccodes.dll that fails to load.
+        import ecmwflibs  # noqa: F401
+    except ImportError:
+        pass
+    try:
         import cfgrib
     except Exception as exc:
         raise RuntimeError(
-            "cfgrib/ecCodes is not ready. On Windows, install native ecCodes "
-            "with conda-forge or run preprocessing in WSL2, then rerun this script."
+            "cfgrib/ecCodes is not ready. On Windows, install it with "
+            "`pip install ecmwflibs cfgrib`, use conda-forge ecCodes, or run "
+            "preprocessing in WSL2, then rerun this script."
         ) from exc
 
     remove_stale_cfgrib_cache(grib_path)

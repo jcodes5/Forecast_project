@@ -135,8 +135,8 @@ def ramp(stops: list[tuple[float, tuple[int, int, int, int]]]) -> np.ndarray:
     return lut
 
 
-LUTS = {
-    "precip": ramp([
+RAMP_STOPS: dict[str, list[tuple[float, tuple[int, int, int, int]]]] = {
+    "precip": [
         (0.00, (255, 255, 255, 0)),
         (0.06, (198, 232, 246, 95)),
         (0.18, (78, 168, 222, 175)),
@@ -144,50 +144,52 @@ LUTS = {
         (0.62, (73, 42, 150, 235)),
         (0.82, (187, 55, 140, 245)),
         (1.00, (255, 238, 110, 255)),
-    ]),
-    "temp": ramp([
+    ],
+    "temp": [
         (0.00, (38, 70, 160, 210)),
         (0.25, (54, 160, 205, 220)),
         (0.50, (241, 224, 95, 225)),
         (0.75, (236, 120, 55, 235)),
         (1.00, (142, 35, 65, 245)),
-    ]),
-    "dewpoint": ramp([
+    ],
+    "dewpoint": [
         (0.00, (90, 65, 150, 210)),
         (0.35, (50, 135, 180, 220)),
         (0.70, (57, 166, 100, 230)),
         (1.00, (235, 214, 92, 245)),
-    ]),
-    "humidity": ramp([
+    ],
+    "humidity": [
         (0.00, (177, 116, 66, 205)),
         (0.35, (225, 205, 102, 215)),
         (0.70, (74, 163, 111, 230)),
         (1.00, (42, 93, 166, 245)),
-    ]),
-    "pressure": ramp([
+    ],
+    "pressure": [
         (0.00, (70, 102, 190, 210)),
         (0.50, (244, 244, 230, 220)),
         (1.00, (187, 70, 76, 235)),
-    ]),
-    "wind": ramp([
+    ],
+    "wind": [
         (0.00, (230, 238, 221, 150)),
         (0.35, (84, 174, 144, 205)),
         (0.70, (39, 103, 178, 230)),
         (1.00, (99, 50, 138, 245)),
-    ]),
-    "height": ramp([
+    ],
+    "height": [
         (0.00, (77, 105, 170, 210)),
         (0.50, (95, 175, 136, 220)),
         (1.00, (236, 192, 82, 235)),
-    ]),
-    "cape": ramp([
+    ],
+    "cape": [
         (0.00, (255, 255, 255, 0)),
         (0.22, (239, 213, 85, 185)),
         (0.48, (233, 124, 55, 220)),
         (0.74, (173, 55, 105, 235)),
         (1.00, (72, 38, 130, 245)),
-    ]),
+    ],
 }
+
+LUTS = {name: ramp(stops) for name, stops in RAMP_STOPS.items()}
 
 
 def tile_bounds(z: int, x: int, y: int) -> tuple[float, float, float, float]:
@@ -637,6 +639,7 @@ def api_cities():
 @app.get("/api/scale")
 def api_scale(model: str = Query("gfs"), var: str = Query("precip")):
     preset = PRESETS.get(var, PRESETS["precip"])
+    stops = RAMP_STOPS.get(preset["cmap"], RAMP_STOPS["humidity"])
     return {
         "model": model,
         "variable": var,
@@ -645,6 +648,7 @@ def api_scale(model: str = Query("gfs"), var: str = Query("precip")):
         "units": preset["units"],
         "cmap": preset["cmap"],
         "label": preset["label"],
+        "stops": [{"t": t, "rgba": list(rgba)} for t, rgba in stops],
     }
 
 

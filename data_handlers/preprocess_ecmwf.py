@@ -79,12 +79,18 @@ PRESSURE_LEVELS = [1000, 925, 850, 700, 500, 300, 250, 200]
 
 def import_cfgrib():
     try:
+        # Prefer the eccodes DLL bundled with ecmwflibs; without this, the
+        # library finder may pick a system/conda eccodes.dll that fails to load.
+        import ecmwflibs  # noqa: F401
+    except ImportError:
+        pass
+    try:
         import cfgrib
         return cfgrib
     except Exception as exc:
         raise RuntimeError(
-            "cfgrib/ecCodes is not ready. Install native ecCodes with conda-forge "
-            "or run preprocessing in WSL2, then rerun this script."
+            "cfgrib/ecCodes is not ready. Install it with `pip install ecmwflibs cfgrib`, "
+            "use conda-forge ecCodes, or run preprocessing in WSL2, then rerun this script."
         ) from exc
 
 

@@ -1,6 +1,6 @@
-# Nigeria Weather Platform
+# ForecastFusion
 
-A Nigeria-focused weather mapping and point forecast platform inspired by gkbrkgrr.com. The app serves preprocessed GFS and ECMWF arrays as map tiles, supports point inspection, and includes a Kogi State precipitation outlook.
+A weather mapping and point forecast platform inspired by gkbrkgrr.com. ForecastFusion serves preprocessed GFS and ECMWF arrays as map tiles, supports point inspection, and includes a Kogi State precipitation outlook.
 
 ## Current Features
 
@@ -143,13 +143,13 @@ http://127.0.0.1:8000/tiles/ecmwf/precip/3/6/33/29.png
 
 The FastAPI app only needs preprocessed `.npy` files. Decoding new `.grib2` files requires `cfgrib` plus the native ECMWF ecCodes library.
 
-On Windows, `pip install eccodes cfgrib` may install Python wrappers without the native DLL. If you see `RuntimeError: Cannot find the ecCodes library`, use one of these:
+On Windows, `pip install eccodes cfgrib` may install Python wrappers without a usable native DLL. Note that a conda-installed `eccodes.dll` can also be blocked by Windows Smart App Control (`OSError ... error 0x11c7: An Application Control policy has blocked this file`). The reliable fix is the `ecmwflibs` wheel, which bundles its own ecCodes DLL (already in `requirements.txt`):
 
 ```powershell
-conda install -c conda-forge eccodes cfgrib xarray
+.\point\Scripts\python.exe -m pip install ecmwflibs
 ```
 
-Or run preprocessing inside WSL2. You can still run the web app on Windows after the `.npy/.json` files are created.
+The preprocess scripts import `ecmwflibs` automatically when it is available. Alternatives: `conda install -c conda-forge eccodes cfgrib xarray`, or run preprocessing inside WSL2. You can still run the web app on Windows after the `.npy/.json` files are created.
 
 ## Useful Checks
 

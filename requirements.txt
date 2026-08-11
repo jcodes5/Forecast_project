@@ -1,6 +1,7 @@
 cfgrib>=0.9.15
 xarray>=2025.1
 eccodes>=2.47
+ecmwflibs>=0.7
 fastapi>=0.115
 uvicorn>=0.30
 pillow>=10.0

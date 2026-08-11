@@ -1,0 +1,18 @@
+# Generated data
+data/raw/
+data/preprocessed/
+what have you 👌/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+
+# Local virtual environments
+point/
+.venv/
+venv/
+env/
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
