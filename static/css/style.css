@@ -807,6 +807,46 @@ input[type="number"] { width: 100%; padding: 0 8px; font-variant-numeric: tabula
   font-weight: 600;
 }
 
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.chart-head h3 {
+  margin: 0;
+}
+
+.chart-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chart-download {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+.chart-download:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--control-bg);
+}
+
+.chart-download:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
 .chart > svg { display: block; width: 100%; height: 260px; }
 #skewt { height: 380px; }
 #meteogram { height: 300px; }
@@ -918,9 +958,22 @@ td.skeleton-cell {
    Skew-T chart internals (SVG classes created by app.js)
    ============================================================ */
 
-.skewt-grid { stroke: var(--viz-grid); stroke-width: 1; }
-.temp-grid { stroke: var(--viz-grid); }
+.skewt-grid { stroke: var(--viz-grid); stroke-width: .85; }
+.temp-grid { stroke: var(--viz-grid); opacity: .72; }
 .skewt-axis { stroke: var(--viz-axis); stroke-width: 1.2; }
+
+.skewt-panel {
+  fill: color-mix(in oklab, var(--surface) 92%, var(--viz-grid) 8%);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.skewt-header {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 
 .skewt-axis-label,
 .skewt-title-label,
@@ -929,9 +982,14 @@ td.skeleton-cell {
   font-size: 11px;
 }
 
+.pressure-grid {
+  opacity: .92;
+  stroke-width: 1;
+}
+
 .skewt-temp-line, .skewt-dewpoint-line {
   fill: none;
-  stroke-width: 2.5;
+  stroke-width: 2.3;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -942,9 +1000,9 @@ td.skeleton-cell {
   stroke-linejoin: round;
 }
 
-.skewt-dry-adiabat { stroke: var(--viz-grid); stroke-width: 1.1; stroke-dasharray: 4 4; }
-.skewt-moist-adiabat { stroke: var(--viz-dewpoint); opacity: .28; stroke-width: 1.1; stroke-dasharray: 3 5; }
-.skewt-parcel-path { stroke: var(--accent-2); stroke-width: 2.1; }
+.skewt-dry-adiabat { stroke: var(--viz-grid); opacity: .72; stroke-width: .95; stroke-dasharray: 2 4; }
+.skewt-moist-adiabat { stroke: var(--viz-dewpoint); opacity: .34; stroke-width: 1; stroke-dasharray: 4 5; }
+.skewt-parcel-path { stroke: var(--accent-2); stroke-width: 2.2; }
 
 .skewt-parcel-label {
   fill: var(--accent-2);
@@ -969,6 +1027,42 @@ td.skeleton-cell {
 }
 
 .skewt-wind-marks { fill: var(--viz-axis); }
+
+.hodo-ring {
+  fill: none;
+  stroke: var(--viz-grid);
+  stroke-width: .9;
+  opacity: .8;
+}
+
+.hodo-axis {
+  stroke: var(--viz-axis);
+  stroke-width: 1;
+  opacity: .85;
+}
+
+.hodo-track {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hodo-point {
+  fill: var(--viz-axis);
+}
+
+.hodo-label {
+  fill: var(--viz-label);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hodo-title {
+  fill: var(--viz-label);
+  font-size: 11px;
+  font-weight: 600;
+}
 
 /* Meteogram internals (SVG classes created by app.js) */
 .mg-grid { stroke: var(--viz-grid); stroke-width: 1; }

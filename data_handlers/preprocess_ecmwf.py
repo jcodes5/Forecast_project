@@ -1,6 +1,5 @@
-#!/usr/bin/env python3
 """
-Preprocess ECMWF HRES Open Data GRIB files into Nigeria-cropped arrays.
+Note for you ->  Preprocess ECMWF HRES Open Data GRIB files into Nigeria-cropped arrays.
 
 Reads files produced by scripts/download_ecmwf.py:
 
@@ -11,8 +10,6 @@ Outputs server-readable arrays under:
 
   data/preprocessed/ecmwf-hres/YYYYMMDDHH/
 
-Example:
-  python data_handlers/preprocess_ecmwf.py --date 20260720 --cycle 18 --steps 3 6 9 12
 """
 
 from __future__ import annotations
@@ -62,7 +59,7 @@ SURFACE_SPECS = [
     SurfaceSpec(("msl", "prmsl"), "prmsl", "Mean sea level pressure", "Pa", "meanSea"),
     SurfaceSpec(("10u", "u10"), "u10", "10m U wind", "m/s", "heightAboveGround", 10),
     SurfaceSpec(("10v", "v10"), "v10", "10m V wind", "m/s", "heightAboveGround", 10),
-    SurfaceSpec(("cape",), "cape", "CAPE", "J/kg", "surface"),
+    SurfaceSpec(("mucape",), "mucape", "CAPE", "J/kg", "surface"),
 ]
 
 PRESSURE_SPECS = [

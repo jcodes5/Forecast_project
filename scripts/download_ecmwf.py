@@ -1,5 +1,6 @@
-#!/usr/bin/env python3
 """
+Note for you
+
 Download ECMWF HRES fields from ECMWF Open Data.
 
 The downloader writes separate surface and pressure-level GRIB files per step:
@@ -7,10 +8,6 @@ The downloader writes separate surface and pressure-level GRIB files per step:
   data/raw/ecmwf-hres/YYYYMMDD/HH/ecmwf_hres_YYYYMMDD_HH_f003_sfc.grib2
   data/raw/ecmwf-hres/YYYYMMDD/HH/ecmwf_hres_YYYYMMDD_HH_f003_pl.grib2
 
-Examples:
-  python scripts/download_ecmwf.py --latest --steps 3 6 9 12
-  python scripts/download_ecmwf.py --date 20260720 --cycle 18 --steps 3 6 9 12
-  python scripts/download_ecmwf.py --latest --steps 3 6 9 12 --surface-only
 """
 
 from __future__ import annotations
@@ -33,7 +30,7 @@ CYCLE_STREAM = {0: "oper", 6: "scda", 12: "oper", 18: "scda"}
 PUBLISH_LAG_HOURS = {"oper": 7, "scda": 9}
 MAX_STEP = {"oper": 240, "scda": 90}
 
-SURFACE_PARAMS = ["2t", "2d", "tp", "msl", "10u", "10v", "cape"]
+SURFACE_PARAMS = ["2t", "2d", "tp", "msl", "10u", "10v", "mucape"]
 PRESSURE_PARAMS = ["t", "q", "r", "u", "v", "z"]
 PRESSURE_LEVELS = [1000, 925, 850, 700, 500, 300, 250, 200]
 
@@ -70,6 +67,15 @@ def pressure_request(date: str, cycle: int, step: int, stream: str) -> dict:
     request = base_request(date, cycle, step, stream)
     request.update({"levtype": "pl", "levelist": PRESSURE_LEVELS, "param": PRESSURE_PARAMS})
     return request
+
+
+def stream_candidates(cycle: int, forced_stream: str | None = None) -> list[str]:
+    if forced_stream:
+        return [forced_stream]
+
+    default_stream = CYCLE_STREAM[cycle]
+    alternate_stream = "oper" if default_stream == "scda" else "scda"
+    return [default_stream, alternate_stream]
 
 
 def retrieve_one(client: Client, request: dict, out_path: Path) -> bool:
@@ -109,32 +115,55 @@ def main() -> int:
             ap.error("--date and --cycle are required unless --latest is used")
         date, cycle = args.date, args.cycle
 
-    stream = args.stream or CYCLE_STREAM[cycle]
-    max_step = MAX_STEP[stream]
-    valid_steps = [step for step in args.steps if 0 <= step <= max_step and step % 3 == 0]
-    skipped = sorted(set(args.steps) - set(valid_steps))
-    if skipped:
-        print(f"WARNING: skipping invalid steps for {stream}: {skipped}")
-
     out_dir = RAW_DIR / date / f"{cycle:02d}"
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"Downloading ECMWF HRES {stream} {date} {cycle:02d}Z -> {out_dir}")
-    print(f"Steps: {valid_steps}")
-
     client = Client("ecmwf")
     success = 0
     expected = 0
+
+    chosen_stream = None
+    valid_steps: list[int] = []
+    skipped: list[int] = []
+
+    for candidate_stream in stream_candidates(cycle, args.stream):
+        max_step = MAX_STEP[candidate_stream]
+        candidate_steps = [step for step in args.steps if 0 <= step <= max_step and step % 3 == 0]
+        if not candidate_steps:
+            continue
+
+        probe_step = candidate_steps[0]
+        probe_path = out_dir / f".stream_probe_{candidate_stream}.grib2"
+        try:
+            client.retrieve(surface_request(date, cycle, probe_step, candidate_stream), str(probe_path))
+            chosen_stream = candidate_stream
+            valid_steps = candidate_steps
+            skipped = sorted(set(args.steps) - set(candidate_steps))
+            break
+        except Exception as exc:
+            print(f"WARNING: stream {candidate_stream} probe failed for f{probe_step:03d}: {exc}")
+        finally:
+            if probe_path.exists():
+                probe_path.unlink(missing_ok=True)
+
+    if chosen_stream is None:
+        print("ERROR: unable to find a working ECMWF stream for this cycle/date")
+        return 1
+
+    if skipped:
+        print(f"WARNING: skipping invalid steps for {chosen_stream}: {skipped}")
+
+    print(f"Downloading ECMWF HRES {chosen_stream} {date} {cycle:02d}Z -> {out_dir}")
+    print(f"Steps: {valid_steps}")
 
     for step in valid_steps:
         print(f"  [f{step:03d}]")
         if not args.pressure_only:
             expected += 1
-            if retrieve_one(client, surface_request(date, cycle, step, stream), out_dir / f"ecmwf_hres_{date}_{cycle:02d}_f{step:03d}_sfc.grib2"):
+            if retrieve_one(client, surface_request(date, cycle, step, chosen_stream), out_dir / f"ecmwf_hres_{date}_{cycle:02d}_f{step:03d}_sfc.grib2"):
                 success += 1
         if not args.surface_only:
             expected += 1
-            if retrieve_one(client, pressure_request(date, cycle, step, stream), out_dir / f"ecmwf_hres_{date}_{cycle:02d}_f{step:03d}_pl.grib2"):
+            if retrieve_one(client, pressure_request(date, cycle, step, chosen_stream), out_dir / f"ecmwf_hres_{date}_{cycle:02d}_f{step:03d}_pl.grib2"):
                 success += 1
 
     print(f"\nDone. {success}/{expected} files downloaded.")

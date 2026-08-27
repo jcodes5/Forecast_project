@@ -770,6 +770,7 @@ def api_inspect(model: str, var: str, step: int, lat: float = Query(...), lon: f
 @app.get("/api/meteogram")
 def api_meteogram(model: str = Query("gfs"), lat: float = Query(...), lon: float = Query(...)):
     series = []
+    first_meta: dict[str, Any] | None = None
     variables = ["precip", "temp_2m", "dewpt_2m", "rh_2m", "wind_10m"]
     all_steps = sorted({s for var in variables for s in available_steps(model, var)})
     if not all_steps:
@@ -782,15 +783,36 @@ def api_meteogram(model: str = Query("gfs"), lat: float = Query(...), lon: float
                 row[var] = None
                 continue
             data, meta = loaded
+            if first_meta is None:
+                first_meta = meta
             row[var] = sample_grid(data, meta, lat, lon)
             row["valid_time"] = valid_time(meta, step)
         series.append(row)
-    return {"model": model, "lat": lat, "lon": lon, "series": series}
+    init_time = None
+    if first_meta:
+        date = str(first_meta.get("date", ""))
+        cycle = str(first_meta.get("cycle", "00")).zfill(2)
+        if len(date) == 8:
+            try:
+                init_time = datetime.strptime(f"{date}{cycle}", "%Y%m%d%H").isoformat(timespec="hours")
+            except ValueError:
+                init_time = None
+    return {
+        "model": model,
+        "lat": lat,
+        "lon": lon,
+        "run": first_meta.get("run") if first_meta else None,
+        "date": first_meta.get("date") if first_meta else None,
+        "cycle": first_meta.get("cycle") if first_meta else None,
+        "init_time": init_time,
+        "series": series,
+    }
 
 
 @app.get("/api/profile")
 def api_profile(model: str = Query("gfs"), step: int = Query(0), lat: float = Query(...), lon: float = Query(...)):
     levels = []
+    first_meta: dict[str, Any] | None = None
     for pressure, fields in PROFILE_VARS.items():
         row: dict[str, Any] = {"pressure": pressure}
         found = False
@@ -800,13 +822,35 @@ def api_profile(model: str = Query("gfs"), step: int = Query(0), lat: float = Qu
                 row[field] = None
                 continue
             data, meta = load_file(path)
+            if first_meta is None:
+                first_meta = meta
             row[field] = sample_grid(data, meta, lat, lon)
             found = found or row[field] is not None
         if found:
             levels.append(row)
     if not levels:
         raise HTTPException(404, f"No profile data found for {model}/f{step:03d}")
-    return {"model": model, "step": step, "lat": lat, "lon": lon, "levels": levels}
+    init_time = None
+    if first_meta:
+        date = str(first_meta.get("date", ""))
+        cycle = str(first_meta.get("cycle", "00")).zfill(2)
+        if len(date) == 8:
+            try:
+                init_time = datetime.strptime(f"{date}{cycle}", "%Y%m%d%H").isoformat(timespec="hours")
+            except ValueError:
+                init_time = None
+    return {
+        "model": model,
+        "step": step,
+        "lat": lat,
+        "lon": lon,
+        "run": first_meta.get("run") if first_meta else None,
+        "date": first_meta.get("date") if first_meta else None,
+        "cycle": first_meta.get("cycle") if first_meta else None,
+        "init_time": init_time,
+        "valid_time": valid_time(first_meta or {}, step),
+        "levels": levels,
+    }
 
 
 @app.get("/api/skewt")

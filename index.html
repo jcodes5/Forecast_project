@@ -139,12 +139,22 @@
       <main class="main">
         <div class="metric-grid" id="pointMetrics"></div>
         <div class="chart">
-          <h3>Meteogram</h3>
+          <div class="chart-head">
+            <h3>Meteogram</h3>
+            <div class="chart-actions">
+              <button id="downloadMeteogram" type="button" class="chart-download" aria-label="Download meteogram as PNG">Download PNG</button>
+            </div>
+          </div>
           <div class="chart-legend" id="meteogramLegend"></div>
           <svg id="meteogram" role="img" aria-label="Meteogram chart"></svg>
         </div>
         <div class="chart">
-          <h3>Skew-T Profile</h3>
+          <div class="chart-head">
+            <h3>Skew-T Profile</h3>
+            <div class="chart-actions">
+              <button id="downloadSkewt" type="button" class="chart-download" aria-label="Download skew-t profile as PNG">Download PNG</button>
+            </div>
+          </div>
           <svg id="skewt" role="img" aria-label="Skew-T profile chart"></svg>
         </div>
       </main>

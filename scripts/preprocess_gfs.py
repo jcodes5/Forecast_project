@@ -1,5 +1,4 @@
-﻿#!/usr/bin/env python3
-"""
+﻿"""
 NOTE FOR YOU
 
 Preprocess downloaded GFS GRIB2 field files into Nigeria-cropped arrays.
@@ -8,10 +7,6 @@ This script matches the downloader in the repo: `download_gfs.py` fetches one
 GFS field per file using NOAA byte ranges. The preprocessor scans those files,
 decodes each available field, and writes standardized `.npy` + `.json` files
 for the FastAPI tile server.
-
-Examples:
-  python scripts/preprocess_gfs.py --date 20260720 --cycle 18 --hours 3 6 9 12 24 --vars APCP
-  python scripts/preprocess_gfs.py --date 20260720 --cycle 18 --hours 3 6 --vars TMP DPT RH UGRD VGRD --levels 850 700 500
 """
 
 from __future__ import annotations

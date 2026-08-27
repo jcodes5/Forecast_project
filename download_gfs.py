@@ -1,6 +1,5 @@
-#!/usr/bin/env python3
 """
-Download GRIB2 fields from NOAA GFS (0.25-degree) using byte-range
+Note for you -> Download GRIB2 fields from NOAA GFS (0.25-degree) using byte-range
 requests, so we never pull the full ~500MB forecast file.
 
 How this works
@@ -26,12 +25,6 @@ it (no outbound access to NOAA/AWS from that sandbox). The .idx parsing
 logic and URL pattern are confirmed against current NOAA/AWS documentation,
 but you are the first person running this against a live file. Read the
 error messages if it breaks - they're written to tell you what to check.
-
-Usage:
-  python download_gfs.py --hours 0 3 6 9 12 --var APCP --level surface
-  python download_gfs.py --hours 3 6 9 12 --surface-defaults
-  python download_gfs.py --hours 3 6 9 12 --profile-basic
-  python download_gfs.py --hours 3 6 9 12 --vars TMP RH UGRD VGRD HGT --levels 850 700 500
 """
 
 from __future__ import annotations

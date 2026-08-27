@@ -24,7 +24,7 @@ function chartTheme() {
   };
 }
 
-const chartState = { meteogram: null, skewt: null };
+const chartState = { meteogram: null, skewt: null, pointMeta: null };
 
 function rerenderCharts() {
   const meteogramSvg = $('meteogram');
@@ -33,7 +33,7 @@ function rerenderCharts() {
     meteogramChart(meteogramSvg, chartState.meteogram);
   }
   if (skewtSvg && skewtSvg.clientWidth && chartState.skewt) {
-    skewChart(skewtSvg, chartState.skewt);
+    skewChart(skewtSvg, chartState.skewt, chartState.pointMeta);
   }
 }
 
@@ -63,6 +63,17 @@ function setBusy(btn, busy) {
   if (!btn) return;
   btn.disabled = busy;
   btn.classList.toggle('btn-loading', busy);
+}
+
+function setButtonEnabled(btn, enabled) {
+  if (!btn) return;
+  btn.disabled = !enabled;
+  btn.setAttribute('aria-disabled', String(!enabled));
+}
+
+function updateChartDownloadButtons() {
+  setButtonEnabled($('downloadMeteogram'), Array.isArray(chartState.meteogram) && chartState.meteogram.length > 0);
+  setButtonEnabled($('downloadSkewt'), Array.isArray(chartState.skewt) && chartState.skewt.length > 0);
 }
 
 function skeletonMetrics(container, count = 4) {
@@ -1019,12 +1030,183 @@ function renderSkewTooltip(container, visible, x, y, title, lines) {
   renderChartTooltip(container, 'skewt-hover', visible, x, y, title, lines);
 }
 
-function skewChart(svg, levels) {
+function sanitizeFilePart(value) {
+  return String(value || 'na').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+function formatIsoMinute(value) {
+  if (!value || typeof value !== 'string') return '-';
+  return value.slice(0, 16).replace('T', ' ');
+}
+
+function pointMetaForExport() {
+  const meta = chartState.pointMeta || {};
+  return {
+    model: String(meta.model || $('pointModel')?.value || 'gfs').toUpperCase(),
+    lat: Number.isFinite(meta.lat) ? meta.lat : Number($('pointLat')?.value || 0),
+    lon: Number.isFinite(meta.lon) ? meta.lon : Number($('pointLon')?.value || 0),
+    initTime: meta.initTime || '-',
+    validTime: meta.validTime || '-',
+    step: Number.isFinite(meta.step) ? meta.step : Number($('profileStep')?.value || 0),
+    run: meta.run || '-',
+  };
+}
+
+function cloneSvgWithInlineStyles(svg) {
+  const clone = svg.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+
+  const sourceNodes = [svg, ...svg.querySelectorAll('*')];
+  const cloneNodes = [clone, ...clone.querySelectorAll('*')];
+  sourceNodes.forEach((sourceNode, index) => {
+    const clonedNode = cloneNodes[index];
+    if (!clonedNode) return;
+    const computed = getComputedStyle(sourceNode);
+    const cssText = Array.from(computed)
+      .map((prop) => `${prop}:${computed.getPropertyValue(prop)};`)
+      .join('');
+    clonedNode.setAttribute('style', cssText);
+  });
+  return clone;
+}
+
+async function exportSvgToPng(svg, fileName, title, subtitle) {
+  if (!svg) throw new Error('Chart is not available');
+  const width = Math.max(320, Math.round(svg.clientWidth || 760));
+  const height = Math.max(200, Math.round(svg.clientHeight || 260));
+  const headerHeight = 52;
+  const scale = 2;
+
+  const cloned = cloneSvgWithInlineStyles(svg);
+  cloned.setAttribute('width', String(width));
+  cloned.setAttribute('height', String(height));
+  cloned.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+  const xml = new XMLSerializer().serializeToString(cloned);
+  const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+
+  const img = await new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Unable to render SVG for download'));
+    image.src = url;
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = (height + headerHeight) * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    URL.revokeObjectURL(url);
+    throw new Error('Canvas export is not supported in this browser');
+  }
+
+  ctx.scale(scale, scale);
+  const background = cssVar('--surface') || '#ffffff';
+  const textMain = cssVar('--ink') || '#1f2933';
+  const textSub = cssVar('--ink-muted') || '#4b5563';
+  const line = cssVar('--line') || '#d1d5db';
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height + headerHeight);
+
+  ctx.font = '600 14px "Segoe UI", sans-serif';
+  ctx.fillStyle = textMain;
+  ctx.fillText(title, 14, 20);
+  ctx.font = '12px "Segoe UI", sans-serif';
+  ctx.fillStyle = textSub;
+  ctx.fillText(subtitle, 14, 38);
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, headerHeight - 1);
+  ctx.lineTo(width, headerHeight - 1);
+  ctx.stroke();
+
+  ctx.drawImage(img, 0, headerHeight, width, height);
+  URL.revokeObjectURL(url);
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const anchor = document.createElement('a');
+  anchor.href = dataUrl;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+async function downloadMeteogramPng() {
+  const btn = $('downloadMeteogram');
+  if (!chartState.meteogram?.length) return;
+  setBusy(btn, true);
+  try {
+    const meta = pointMetaForExport();
+    const fileName = [
+      'meteogram',
+      sanitizeFilePart(meta.model.toLowerCase()),
+      `lat${meta.lat.toFixed(2)}`,
+      `lon${meta.lon.toFixed(2)}`,
+      sanitizeFilePart(meta.run || meta.initTime || 'run')
+    ].join('_') + '.png';
+    const title = `${meta.model} Meteogram`;
+    const subtitle = `Init ${meta.initTime} | Valid ${meta.validTime} | ${meta.lat.toFixed(2)}N ${meta.lon.toFixed(2)}E`;
+    await exportSvgToPng($('meteogram'), fileName, title, subtitle);
+    setStatus($('pointStatus'), 'Meteogram PNG downloaded.');
+  } catch (error) {
+    setStatus($('pointStatus'), `Could not export meteogram: ${error.message}`, true);
+  } finally {
+    setBusy(btn, false);
+    updateChartDownloadButtons();
+  }
+}
+
+async function downloadSkewtPng() {
+  const btn = $('downloadSkewt');
+  if (!chartState.skewt?.length) return;
+  setBusy(btn, true);
+  try {
+    const meta = pointMetaForExport();
+    const fileName = [
+      'skewt',
+      sanitizeFilePart(meta.model.toLowerCase()),
+      `f${String(meta.step).padStart(3, '0')}`,
+      `lat${meta.lat.toFixed(2)}`,
+      `lon${meta.lon.toFixed(2)}`,
+      sanitizeFilePart(meta.run || meta.initTime || 'run')
+    ].join('_') + '.png';
+    const title = `${meta.model} Skew-T`;
+    const subtitle = `Init ${meta.initTime} | Valid ${meta.validTime} | ${meta.lat.toFixed(2)}N ${meta.lon.toFixed(2)}E`;
+    await exportSvgToPng($('skewt'), fileName, title, subtitle);
+    setStatus($('pointStatus'), 'Skew-T PNG downloaded.');
+  } catch (error) {
+    setStatus($('pointStatus'), `Could not export Skew-T: ${error.message}`, true);
+  } finally {
+    setBusy(btn, false);
+    updateChartDownloadButtons();
+  }
+}
+
+function skewChart(svg, levels, meta = null) {
   svg.replaceChildren();
   const width = svg.clientWidth || 760;
-  const height = svg.clientHeight || 260;
+  const height = svg.clientHeight || 380;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  const pad = { left: 56, right: 96, top: 18, bottom: 34 };
+  const pad = { left: 42, right: 14, top: 36, bottom: 28 };
+  const insetPanelWidth = Math.max(140, Math.min(210, width * 0.24));
+  const gutter = 14;
+  const plot = {
+    x: pad.left,
+    y: pad.top,
+    w: Math.max(240, width - pad.left - pad.right - insetPanelWidth - gutter),
+    h: Math.max(220, height - pad.top - pad.bottom),
+  };
+  const inset = {
+    x: plot.x + plot.w + gutter,
+    y: plot.y,
+    w: insetPanelWidth,
+    h: Math.min(plot.h, insetPanelWidth),
+  };
   const data = [...(levels || [])]
     .filter((d) => Number.isFinite(d.pressure))
     .sort((a, b) => b.pressure - a.pressure);
@@ -1039,13 +1221,18 @@ function skewChart(svg, levels) {
     return;
   }
 
-  const make = (name, attrs = {}, text = null) => {
+  const make = (name, attrs = {}, text = null, parent = svg) => {
     const el = document.createElementNS('http://www.w3.org/2000/svg', name);
     Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
     if (text !== null) el.textContent = text;
-    svg.appendChild(el);
+    parent.appendChild(el);
     return el;
   };
+
+  const initLabel = formatIsoMinute(meta?.initTime) !== '-' ? formatIsoMinute(meta?.initTime) : '-';
+  const validLabel = formatIsoMinute(meta?.validTime) !== '-' ? formatIsoMinute(meta?.validTime) : `+${Number(meta?.step || 0)}h`;
+  make('text', { class: 'skewt-header', x: 10, y: 18 }, `${String(meta?.model || $('pointModel')?.value || 'NWP').toUpperCase()} Init: ${initLabel}    Valid: ${validLabel}`);
+  make('text', { class: 'skewt-header', x: (width - 10).toFixed(1), y: 18, 'text-anchor': 'end' }, `${Number(meta?.lat || 0).toFixed(2)}N  ${Number(meta?.lon || 0).toFixed(2)}E`);
 
   const minT = Math.floor((Math.min(...temps) - 6) / 5) * 5;
   const maxT = Math.ceil((Math.max(...temps) + 6) / 5) * 5;
@@ -1053,31 +1240,39 @@ function skewChart(svg, levels) {
   const maxP = Math.max(...data.map((d) => d.pressure));
   const logTop = Math.log(minP);
   const logBottom = Math.log(maxP);
-  const plotW = width - pad.left - pad.right;
-  const plotH = height - pad.top - pad.bottom;
+  const plotW = plot.w;
+  const plotH = plot.h;
   const pressureSpan = logBottom - logTop || 1;
-  const skew = 30;
-  const y = (pressure) => pad.top + ((logBottom - Math.log(pressure)) / pressureSpan) * plotH;
+  const skew = 34;
+  const y = (pressure) => plot.y + ((logBottom - Math.log(pressure)) / pressureSpan) * plotH;
   const skewOffset = (pressure) => ((logBottom - Math.log(pressure)) / pressureSpan) * skew;
-  const x = (temp, pressure) => pad.left + ((temp - minT) / ((maxT - minT) || 1)) * plotW + skewOffset(pressure);
+  const x = (temp, pressure) => plot.x + ((temp - minT) / ((maxT - minT) || 1)) * plotW + skewOffset(pressure);
+
+  const defs = make('defs');
+  const clip = make('clipPath', { id: 'skewt-main-clip' }, null, defs);
+  make('rect', { x: plot.x.toFixed(1), y: plot.y.toFixed(1), width: plot.w.toFixed(1), height: plot.h.toFixed(1) }, null, clip);
+  const mainGroup = make('g', { 'clip-path': 'url(#skewt-main-clip)' });
+
+  make('rect', { class: 'skewt-panel', x: plot.x.toFixed(1), y: plot.y.toFixed(1), width: plot.w.toFixed(1), height: plot.h.toFixed(1) });
+  make('rect', { class: 'skewt-panel', x: inset.x.toFixed(1), y: inset.y.toFixed(1), width: inset.w.toFixed(1), height: inset.h.toFixed(1) });
 
   const pressureTicks = [1000, 925, 850, 700, 500, 300, 250, 200].filter((p) => p <= maxP && p >= minP);
   pressureTicks.forEach((pressure) => {
     const py = y(pressure);
-    make('line', { class: 'skewt-grid pressure-grid', x1: pad.left, y1: py.toFixed(1), x2: (width - pad.right + skew).toFixed(1), y2: py.toFixed(1) });
-    make('text', { class: 'skewt-axis-label', x: (pad.left - 8).toFixed(1), y: (py + 4).toFixed(1), 'text-anchor': 'end' }, `${pressure}`);
+    make('line', { class: 'skewt-grid pressure-grid', x1: plot.x.toFixed(1), y1: py.toFixed(1), x2: (plot.x + plot.w).toFixed(1), y2: py.toFixed(1) }, null, mainGroup);
+    make('text', { class: 'skewt-axis-label', x: (plot.x - 6).toFixed(1), y: (py + 4).toFixed(1), 'text-anchor': 'end' }, `${pressure}`);
   });
 
-  const dryStarts = [280, 290, 300, 310, 320, 330, 340, 350, 360];
+  const dryStarts = [275, 280, 285, 290, 295, 300, 305, 310, 315, 320, 325, 330, 335, 340, 345, 350, 355, 360];
   dryStarts.forEach((theta) => {
     const pathData = [1000, 925, 850, 700, 500, 400, 300, 250, 200]
       .filter((pressure) => pressure <= maxP && pressure >= minP)
       .map((pressure, index) => `${index ? 'L' : 'M'} ${x(kToC(dryAdiabatTempAtPressure(theta, pressure)), pressure).toFixed(1)} ${y(pressure).toFixed(1)}`)
       .join(' ');
-    if (pathData) make('path', { class: 'skewt-dry-adiabat', d: pathData });
+    if (pathData) make('path', { class: 'skewt-dry-adiabat', d: pathData }, null, mainGroup);
   });
 
-  const moistStarts = [14, 18, 22, 26, 30];
+  const moistStarts = [8, 12, 16, 20, 24, 28, 32, 36];
   moistStarts.forEach((tempC) => {
     const startPressure = 1000;
     const startTempK = cToK(tempC);
@@ -1085,7 +1280,7 @@ function skewChart(svg, levels) {
       .filter((pressure) => pressure <= maxP && pressure >= minP)
       .map((pressure, index) => `${index ? 'L' : 'M'} ${x(kToC(moistAdiabatTempAtPressure(startPressure, startTempK, pressure)), pressure).toFixed(1)} ${y(pressure).toFixed(1)}`)
       .join(' ');
-    if (pathData) make('path', { class: 'skewt-moist-adiabat', d: pathData });
+    if (pathData) make('path', { class: 'skewt-moist-adiabat', d: pathData }, null, mainGroup);
   });
 
   for (let temp = minT; temp <= maxT; temp += 5) {
@@ -1095,22 +1290,22 @@ function skewChart(svg, levels) {
       y1: y(maxP).toFixed(1),
       x2: x(temp, minP).toFixed(1),
       y2: y(minP).toFixed(1),
-    });
-    make('text', { class: 'skewt-axis-label', x: x(temp, maxP).toFixed(1), y: (height - 10).toFixed(1), 'text-anchor': 'middle' }, `${temp}°`);
+    }, null, mainGroup);
+    make('text', { class: 'skewt-axis-label', x: x(temp, maxP).toFixed(1), y: (plot.y + plot.h + 16).toFixed(1), 'text-anchor': 'middle' }, `${temp}`);
   }
 
-  make('line', { class: 'skewt-axis', x1: pad.left, y1: pad.top, x2: pad.left, y2: (height - pad.bottom).toFixed(1) });
-  make('line', { class: 'skewt-axis', x1: pad.left, y1: (height - pad.bottom).toFixed(1), x2: (width - pad.right + skew).toFixed(1), y2: (height - pad.bottom).toFixed(1) });
-  make('text', { class: 'skewt-title-label', x: 10, y: 14 }, 'hPa');
-  make('text', { class: 'skewt-title-label', x: (width - 72).toFixed(1), y: 14 }, 'Wind kt');
+  make('line', { class: 'skewt-axis', x1: plot.x.toFixed(1), y1: plot.y.toFixed(1), x2: plot.x.toFixed(1), y2: (plot.y + plot.h).toFixed(1) });
+  make('line', { class: 'skewt-axis', x1: plot.x.toFixed(1), y1: (plot.y + plot.h).toFixed(1), x2: (plot.x + plot.w).toFixed(1), y2: (plot.y + plot.h).toFixed(1) });
+  make('text', { class: 'skewt-title-label', x: (plot.x - 24).toFixed(1), y: (plot.y - 8).toFixed(1) }, 'hPa');
+  make('text', { class: 'skewt-title-label', x: (plot.x + plot.w - 30).toFixed(1), y: (plot.y + plot.h + 18).toFixed(1) }, 'Temp (°C)');
 
   const parcel = buildParcelPath(data);
   if (parcel) {
     const parcelPath = parcel.parcelPoints
       .map((point, index) => `${index ? 'L' : 'M'} ${x(point.temp, point.pressure).toFixed(1)} ${y(point.pressure).toFixed(1)}`)
       .join(' ');
-    if (parcelPath) make('path', { class: 'skewt-parcel-path', d: parcelPath });
-    make('circle', { class: 'skewt-temp-line-point', cx: x(kToC(parcel.tlcl), parcel.plcl).toFixed(1), cy: y(parcel.plcl).toFixed(1), r: 4 });
+    if (parcelPath) make('path', { class: 'skewt-parcel-path', d: parcelPath }, null, mainGroup);
+    make('circle', { class: 'skewt-temp-line-point', cx: x(kToC(parcel.tlcl), parcel.plcl).toFixed(1), cy: y(parcel.plcl).toFixed(1), r: 3.6 }, null, mainGroup);
     make('text', { class: 'skewt-parcel-label', x: (x(kToC(parcel.tlcl), parcel.plcl) + 6).toFixed(1), y: (y(parcel.plcl) - 6).toFixed(1) }, `LCL ${parcel.plcl.toFixed(0)} hPa`);
   }
 
@@ -1127,19 +1322,19 @@ function skewChart(svg, levels) {
   ].forEach((lineDef) => {
     const pathData = profilePath(lineDef.field);
     if (!pathData) return;
-    make('path', { class: lineDef.className, d: pathData });
+    make('path', { class: lineDef.className, d: pathData }, null, mainGroup);
     data.filter((d) => Number.isFinite(d[lineDef.field])).forEach((d) => {
-      make('circle', { class: `${lineDef.className}-point`, cx: x(d[lineDef.field], d.pressure).toFixed(1), cy: y(d.pressure).toFixed(1), r: 3 });
+      make('circle', { class: `${lineDef.className}-point`, cx: x(d[lineDef.field], d.pressure).toFixed(1), cy: y(d.pressure).toFixed(1), r: 2.2 }, null, mainGroup);
     });
   });
 
-  const legendY = pad.top + 10;
-  make('line', { class: 'skewt-temp-line', x1: (pad.left + 6).toFixed(1), y1: legendY, x2: (pad.left + 30).toFixed(1), y2: legendY });
-  make('text', { class: 'skewt-legend-label', x: (pad.left + 36).toFixed(1), y: (legendY + 4).toFixed(1) }, 'Temperature');
-  make('line', { class: 'skewt-dewpoint-line', x1: (pad.left + 130).toFixed(1), y1: legendY, x2: (pad.left + 154).toFixed(1), y2: legendY });
-  make('text', { class: 'skewt-legend-label', x: (pad.left + 160).toFixed(1), y: (legendY + 4).toFixed(1) }, 'Dew point');
+  const legendY = plot.y + 12;
+  make('line', { class: 'skewt-temp-line', x1: (plot.x + 6).toFixed(1), y1: legendY, x2: (plot.x + 30).toFixed(1), y2: legendY });
+  make('text', { class: 'skewt-legend-label', x: (plot.x + 36).toFixed(1), y: (legendY + 4).toFixed(1) }, 'Temp');
+  make('line', { class: 'skewt-dewpoint-line', x1: (plot.x + 92).toFixed(1), y1: legendY, x2: (plot.x + 116).toFixed(1), y2: legendY });
+  make('text', { class: 'skewt-legend-label', x: (plot.x + 122).toFixed(1), y: (legendY + 4).toFixed(1) }, 'Dewpoint');
 
-  const windX = width - 58;
+  const windX = plot.x + plot.w - 2;
   data.forEach((d) => {
     if (!Number.isFinite(d.u) || !Number.isFinite(d.v)) return;
     const py = y(d.pressure);
@@ -1160,15 +1355,65 @@ function skewChart(svg, levels) {
     marks.setAttribute('d', barbPath(speedKt, 22));
     marks.setAttribute('transform', 'translate(22 0) rotate(180)');
     barb.appendChild(marks);
-    svg.appendChild(barb);
+    mainGroup.appendChild(barb);
   });
+
+  const winds = data
+    .filter((d) => Number.isFinite(d.u) && Number.isFinite(d.v))
+    .map((d) => ({ ...d, uKt: d.u * 1.943844, vKt: d.v * 1.943844 }))
+    .sort((a, b) => b.pressure - a.pressure);
+
+  if (winds.length) {
+    const cx = inset.x + inset.w / 2;
+    const cy = inset.y + inset.h / 2;
+    const radius = Math.max(34, Math.min(inset.w, inset.h) / 2 - 16);
+    const maxSpeed = Math.max(20, Math.ceil(Math.max(...winds.map((d) => Math.hypot(d.uKt, d.vKt))) / 10) * 10);
+
+    for (let ring = 10; ring <= maxSpeed; ring += 10) {
+      const rr = (ring / maxSpeed) * radius;
+      make('circle', { class: 'hodo-ring', cx: cx.toFixed(1), cy: cy.toFixed(1), r: rr.toFixed(1) });
+      make('text', { class: 'hodo-label', x: (cx + rr + 3).toFixed(1), y: (cy - 2).toFixed(1) }, `${ring}`);
+    }
+    make('line', { class: 'hodo-axis', x1: (cx - radius).toFixed(1), y1: cy.toFixed(1), x2: (cx + radius).toFixed(1), y2: cy.toFixed(1) });
+    make('line', { class: 'hodo-axis', x1: cx.toFixed(1), y1: (cy - radius).toFixed(1), x2: cx.toFixed(1), y2: (cy + radius).toFixed(1) });
+
+    const toHodoPoint = (d) => ({
+      x: cx + (d.uKt / maxSpeed) * radius,
+      y: cy - (d.vKt / maxSpeed) * radius,
+    });
+
+    winds.forEach((d, idx) => {
+      if (idx >= winds.length - 1) return;
+      const a = toHodoPoint(d);
+      const b = toHodoPoint(winds[idx + 1]);
+      const hue = 260 - (idx / Math.max(1, winds.length - 1)) * 190;
+      make('line', {
+        class: 'hodo-track',
+        x1: a.x.toFixed(1),
+        y1: a.y.toFixed(1),
+        x2: b.x.toFixed(1),
+        y2: b.y.toFixed(1),
+        stroke: `hsl(${hue.toFixed(0)} 60% 48%)`,
+      });
+    });
+
+    [1000, 850, 700, 500, 300, 200].forEach((p) => {
+      const level = winds.find((w) => Math.round(w.pressure) === p);
+      if (!level) return;
+      const pt = toHodoPoint(level);
+      make('circle', { class: 'hodo-point', cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: 2.4 });
+      make('text', { class: 'hodo-label', x: (pt.x + 4).toFixed(1), y: (pt.y - 4).toFixed(1) }, `${p}`);
+    });
+
+    make('text', { class: 'hodo-title', x: inset.x.toFixed(1), y: (inset.y - 8).toFixed(1) }, 'Hodograph (kt)');
+  }
 
   const container = svg.parentElement;
   if (container) {
     const pressureScale = (clientY) => {
       const rect = svg.getBoundingClientRect();
-      const yPx = clamp(clientY - rect.top, pad.top, height - pad.bottom);
-      const pressure = Math.exp(logBottom - ((yPx - pad.top) / plotH) * pressureSpan);
+      const yPx = clamp(clientY - rect.top, plot.y, plot.y + plot.h);
+      const pressure = Math.exp(logBottom - ((yPx - plot.y) / plotH) * pressureSpan);
       return clamp(pressure, minP, maxP);
     };
 
@@ -1190,7 +1435,7 @@ function skewChart(svg, levels) {
       const lines = [
         `Temp: ${fmt(nearest.temp, 1)} °C`,
         `Dew point: ${fmt(nearest.dewpoint, 1)} °C`,
-        `Wind: ${fmt(Math.hypot(nearest.u || 0, nearest.v || 0), 1)} m/s`,
+        `Wind: ${fmt((Math.hypot(nearest.u || 0, nearest.v || 0) * 1.943844), 1)} kt`,
       ];
       if (Number.isFinite(nearest.rh)) lines.push(`RH: ${fmt(nearest.rh, 0)}%`);
       if (Number.isFinite(nearest.hgt)) lines.push(`Height: ${fmt(nearest.hgt, 0)} gpm`);
@@ -1222,6 +1467,19 @@ async function loadPointForecast() {
     if (meteogramResult.status !== 'fulfilled') throw meteogramResult.reason;
     const meteogram = meteogramResult.value;
     const skewt = skewtResult.status === 'fulfilled' ? skewtResult.value : { levels: [] };
+    const selectedStep = Number($('profileStep').value || 0);
+    const fallbackValid = meteogram.series.find((row) => Number(row.step) === selectedStep)?.valid_time
+      || meteogram.series.at(-1)?.valid_time
+      || null;
+    chartState.pointMeta = {
+      model,
+      lat,
+      lon,
+      step: selectedStep,
+      run: skewt.run || meteogram.run || null,
+      initTime: skewt.init_time || meteogram.init_time || null,
+      validTime: skewt.valid_time || fallbackValid,
+    };
     const first = meteogram.series.find((row) => row.temp_2m !== null || row.precip !== null) || {};
     $('pointMetrics').innerHTML = `
       <div class="metric"><span>Temperature</span><strong>${fmt(first.temp_2m)}<small>°C</small></strong></div>
@@ -1231,14 +1489,17 @@ async function loadPointForecast() {
     `;
     chartState.meteogram = meteogram.series;
     chartState.skewt = skewt.levels || [];
+    updateChartDownloadButtons();
     meteogramChart($('meteogram'), chartState.meteogram);
-    skewChart($('skewt'), chartState.skewt);
+    skewChart($('skewt'), chartState.skewt, chartState.pointMeta);
     setStatus($('pointStatus'), skewtResult.status === 'fulfilled'
       ? `${model.toUpperCase()} point forecast at ${lat.toFixed(2)}, ${lon.toFixed(2)}`
       : `${model.toUpperCase()} surface forecast at ${lat.toFixed(2)}, ${lon.toFixed(2)}; profile data not available yet`);
   } catch (error) {
     chartState.meteogram = null;
     chartState.skewt = null;
+    chartState.pointMeta = null;
+    updateChartDownloadButtons();
     setStatus($('pointStatus'), `Point forecast unavailable: ${error.message}`, true);
     $('pointMetrics').innerHTML = '';
     meteogramChart($('meteogram'), []);
@@ -1339,6 +1600,8 @@ async function init() {
   $('nationalBoundaryToggle')?.addEventListener('change', redrawBoundaryOverlays);
   $('stateBordersToggle')?.addEventListener('change', redrawBoundaryOverlays);
   $('loadPoint').addEventListener('click', loadPointForecast);
+  $('downloadMeteogram')?.addEventListener('click', downloadMeteogramPng);
+  $('downloadSkewt')?.addEventListener('click', downloadSkewtPng);
   $('kogiModel').addEventListener('change', loadKogi);
   $('kogiStep').addEventListener('change', () => { renderKogiMap(); renderKogiTownTable(); });
   $('loadKogi').addEventListener('click', loadKogi);
@@ -1357,6 +1620,7 @@ async function init() {
   });
 
   bindScrubber();
+  updateChartDownloadButtons();
 
   let resizeTimer;
   window.addEventListener('resize', () => {
