@@ -1,0 +1,11 @@
+.git
+.gitignore
+.venv
+point
+__pycache__
+*.py[cod]
+data
+what have you*
+.env
+DEPLOY.md
+README.md

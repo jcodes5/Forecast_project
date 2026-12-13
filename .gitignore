@@ -1,6 +1,8 @@
 # Generated data
 data/raw/
 data/preprocessed/
+data/staging/
+data/.ingest.lock
 what have you 👌/
 
 # Python bytecode and caches
@@ -12,6 +14,9 @@ point/
 .venv/
 venv/
 env/
+
+# Deployment secrets/config
+.env
 
 # Editor and OS files
 .DS_Store

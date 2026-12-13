@@ -304,12 +304,14 @@ def main() -> int:
     ap.add_argument("--date", required=True, help="YYYYMMDD")
     ap.add_argument("--cycle", required=True, help="00/06/12/18")
     ap.add_argument("--steps", nargs="+", type=int, required=True, help="Forecast hours")
+    ap.add_argument("--out-dir", help="Override output root (default: data/preprocessed/ecmwf-hres)")
     args = ap.parse_args()
 
     date = args.date
     cycle = args.cycle.zfill(2)
     raw_dir = RAW_DIR / date / cycle
-    out_dir = OUT_DIR / f"{date}{cycle}"
+    out_root = Path(args.out_dir).resolve() if args.out_dir else OUT_DIR
+    out_dir = out_root / f"{date}{cycle}"
 
     if not raw_dir.exists():
         print(f"ERROR: raw ECMWF directory not found: {raw_dir}")

@@ -225,11 +225,17 @@ def latest_run_dir(model: str) -> Path | None:
     return sorted(runs, reverse=True)[0] if runs else None
 
 
+def model_run_dirs(model: str) -> list[Path]:
+    runs: list[Path] = []
+    for model_dir in candidate_model_dirs(model):
+        runs.extend([d for d in model_dir.iterdir() if d.is_dir()])
+    return sorted(runs, reverse=True)
+
+
 def run_search_dirs(model: str) -> tuple[Path | None, list[Path]]:
-    run_dir = latest_run_dir(model)
-    dirs: list[Path] = []
-    if run_dir:
-        dirs.append(run_dir)
+    run_dirs = model_run_dirs(model)
+    run_dir = run_dirs[0] if run_dirs else None
+    dirs: list[Path] = list(run_dirs)
     if model == "gfs":
         dirs.append(DATA_DIR)
     return run_dir, dirs

@@ -1,0 +1,9 @@
+# Run ingestion as the deployment user. Adjust paths and log location.
+# The script is idempotent, so running every 30 minutes is safe.
+# Make sure the log file is writable by the cron user, e.g.:
+#   sudo install -o forecastfusion -g forecastfusion -m 640 \
+#       /dev/null /var/log/forecastfusion-ingest.log
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+
+*/30 * * * * /opt/point_forecast/.venv/bin/python /opt/point_forecast/ingest.py >> /var/log/forecastfusion-ingest.log 2>&1

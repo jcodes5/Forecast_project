@@ -1,0 +1,20 @@
+[Unit]
+Description=ForecastFusion data ingestion (GFS + ECMWF)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=forecastfusion
+Group=forecastfusion
+WorkingDirectory=/opt/point_forecast
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/point_forecast/.venv/bin/python ingest.py
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=3600
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true

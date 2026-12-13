@@ -1,0 +1,13 @@
+# Caddy obtains and renews a Let's Encrypt certificate automatically when
+# DOMAIN is a public hostname. For local testing, leave DOMAIN unset and Caddy
+# will use its internal CA on https://localhost.
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	reverse_proxy web:8000
+}

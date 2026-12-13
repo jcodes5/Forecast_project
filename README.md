@@ -15,6 +15,7 @@ A weather mapping and point forecast platform inspired by gkbrkgrr.com. Forecast
 
 ```text
 download_gfs.py                  # NOAA GFS byte-range downloader
+ingest.py                        # Automated download/preprocess/publish pipeline
 tile_server.py                   # FastAPI app and tile/API server
 index.html                       # App shell
 static/css/style.css             # Frontend styles
@@ -24,6 +25,8 @@ scripts/download_ecmwf.py        # ECMWF Open Data downloader
 data_handlers/preprocess_ecmwf.py# ECMWF GRIB -> Nigeria .npy/.json
 data_handlers/nigeria_bbox.py    # Nigeria/Kogi bounds and city list
 data/preprocessed/               # Server-readable arrays
+Dockerfile / docker-compose*.yml # Container deployment (Caddy or Tailscale Funnel)
+DEPLOY.md                        # Production hosting and automation guide
 ```
 
 ## Setup
@@ -52,6 +55,31 @@ Open:
 
 ```text
 http://127.0.0.1:8000
+```
+
+## Production Deployment
+
+`ingest.py` automates the whole pull/download/preprocess/publish cycle with
+retries, a run lock, atomic publishing, and retention. See [DEPLOY.md](DEPLOY.md)
+for Docker Compose, systemd/Caddy, and no-card hosting options (Azure for
+Students, Dynu, and Tailscale Funnel).
+
+```powershell
+# One pass, latest available GFS and ECMWF cycles
+.\point\Scripts\python.exe ingest.py
+
+# Keep running (checks every 30 minutes)
+.\point\Scripts\python.exe ingest.py --loop
+
+# Preview commands without downloading anything
+.\point\Scripts\python.exe ingest.py --dry-run
+```
+
+For containers:
+
+```bash
+cp .env.example .env   # set DOMAIN
+docker compose up -d --build
 ```
 
 ## GFS Workflow

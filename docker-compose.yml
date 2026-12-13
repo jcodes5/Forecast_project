@@ -1,0 +1,60 @@
+name: forecastfusion
+
+x-logging: &default-logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    command: uvicorn tile_server:app --host 0.0.0.0 --port 8000 --workers 2
+    volumes:
+      - forecast_data:/app/data
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    <<: *default-logging
+
+  ingest:
+    build: .
+    restart: unless-stopped
+    command: python ingest.py --loop --interval 1800
+    volumes:
+      - forecast_data:/app/data
+    stop_grace_period: 60s
+    <<: *default-logging
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    <<: *default-logging
+
+volumes:
+  forecast_data:
+  caddy_data:
+  caddy_config:

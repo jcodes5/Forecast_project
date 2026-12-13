@@ -1,0 +1,12 @@
+[Unit]
+Description=Run ForecastFusion ingestion every 30 minutes
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*:0/30
+RandomizedDelaySec=120
+Persistent=true
+Unit=forecastfusion-ingest.service
+
+[Install]
+WantedBy=timers.target

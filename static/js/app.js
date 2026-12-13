@@ -1251,10 +1251,11 @@ function skewChart(svg, levels, meta = null) {
   const defs = make('defs');
   const clip = make('clipPath', { id: 'skewt-main-clip' }, null, defs);
   make('rect', { x: plot.x.toFixed(1), y: plot.y.toFixed(1), width: plot.w.toFixed(1), height: plot.h.toFixed(1) }, null, clip);
-  const mainGroup = make('g', { 'clip-path': 'url(#skewt-main-clip)' });
 
   make('rect', { class: 'skewt-panel', x: plot.x.toFixed(1), y: plot.y.toFixed(1), width: plot.w.toFixed(1), height: plot.h.toFixed(1) });
   make('rect', { class: 'skewt-panel', x: inset.x.toFixed(1), y: inset.y.toFixed(1), width: inset.w.toFixed(1), height: inset.h.toFixed(1) });
+
+  const mainGroup = make('g', { 'clip-path': 'url(#skewt-main-clip)' });
 
   const pressureTicks = [1000, 925, 850, 700, 500, 300, 250, 200].filter((p) => p <= maxP && p >= minP);
   pressureTicks.forEach((pressure) => {

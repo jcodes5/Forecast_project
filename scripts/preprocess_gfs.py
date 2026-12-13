@@ -271,6 +271,7 @@ def main() -> int:
     ap.add_argument("--hours", nargs="+", type=int, required=True, help="Forecast hours to process")
     ap.add_argument("--vars", nargs="+", default=["APCP"], help="GFS variables to process, e.g. APCP TMP RH UGRD VGRD")
     ap.add_argument("--levels", nargs="+", type=int, default=[], help="Pressure levels to process for pressure-level variables")
+    ap.add_argument("--out-dir", help="Override output root (default: data/preprocessed/GFS)")
     args = ap.parse_args()
 
     date = args.date
@@ -291,7 +292,8 @@ def main() -> int:
         print(f"Pressure variables: {', '.join(sorted(PRESSURE_FIELD_KEYS))}")
         return 1
 
-    out_dir = OUT_DIR / run_tag
+    out_root = Path(args.out_dir).resolve() if args.out_dir else OUT_DIR
+    out_dir = out_root / run_tag
     print(f"Processing GFS {date} {cycle}Z from {raw_base} -> {out_dir}")
 
     any_saved = False
