@@ -154,7 +154,7 @@ Do not use `--reload` in production.
 Two paths need neither a credit card nor a public IP:
 
 | Path | Best for | Public URL |
-|---|---|---|
+| --- | --- | --- |
 | Azure for Students + Dynu | A real server with 24/7 uptime | `https://forecastfusion.dynu.com` |
 | Home PC + Tailscale Funnel | A demo from a machine behind CGNAT | `https://<machine>.<tailnet>.ts.net` |
 
@@ -289,7 +289,7 @@ Notes:
 Defaults:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | GFS cycles | 00/06/12/18Z, assumed published 5 h after cycle |
 | ECMWF cycles | 00/06/12/18Z, assumed published 7 h after cycle |
 | GFS hours | 0 3 6 9 12 24 |
@@ -346,7 +346,7 @@ temporary and removed on success. A 20 GB disk is more than enough; alert at
 Prices and offers change; verify at signup. Figures below reflect December 2026.
 
 | Provider | Free offer | Fit for this app |
-|---|---|---|
+| --- | --- | --- |
 | **Azure for Students** | $100 credit for 12 months; 750 h/month each of B1s, B2pts v2, and B2ats v2 for 12 months; **no credit card** | **Best option if you are an eligible student.** Run one 2-vCPU B2ats/B2pts VM 24/7 on free hours. All free sizes have 1 GB RAM, so add swap; disk, public IP, and egress come out of the $100. Renew annually while enrolled. |
 | **Oracle Cloud Always Free** | 2 ARM OCPUs + 12 GB RAM (Ampere A1), 200 GB block storage, 10 TB/month egress, forever; plus 2 small AMD VMs | **Best permanent free tier if you can sign up.** 12 GB is plenty for uvicorn + cfgrib; the ARM wheel for `ecmwflibs` exists for Python 3.12. Caveats: requires a credit/debit card at signup, "out of host capacity" errors, and idle-instance reclamation. |
 | **Google Cloud Free Trial** | $300 credit for 90 days; always-free e2-micro (1 vCPU, 1 GB RAM, 30 GB disk, US regions, 1 GB/month egress) | Good for a 90-day demo (use e2-small/e2-medium in Frankfurt/London). Requires a payment card at signup. The forever-free e2-micro works with swap, but builds are slow and egress is tiny. |

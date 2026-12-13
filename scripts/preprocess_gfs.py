@@ -148,6 +148,28 @@ def extract_data_array(grib_path: Path):
     return data, lats, lons, attrs, valid, step_hours
 
 
+def grib_accumulation_window(grib_path: Path) -> tuple[int, int] | None:
+    """Return the GRIB start/end step for an accumulated field, if available."""
+    try:
+        import eccodes
+
+        with grib_path.open("rb") as handle:
+            grib_id = eccodes.codes_grib_new_from_file(handle)
+            if grib_id is None:
+                return None
+            try:
+                step_type = str(eccodes.codes_get(grib_id, "stepType"))
+                start = int(eccodes.codes_get(grib_id, "startStep"))
+                end = int(eccodes.codes_get(grib_id, "endStep"))
+            finally:
+                eccodes.codes_release(grib_id)
+        if step_type != "accum":
+            return None
+        return start, end
+    except Exception:
+        return None
+
+
 def crop_to_nigeria(data: np.ndarray, lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     if data.ndim > 2:
         data = np.squeeze(data)
@@ -184,35 +206,57 @@ def preprocess_field(grib_path: Path, spec: FieldSpec, date: str, cycle: str, fh
     data_c, units = convert_units(data_c, spec, source_units)
     data_c = np.nan_to_num(data_c.astype(np.float32), nan=MISSING)
 
-    return {
-        "data": data_c,
-        "meta": {
-            "source_file": grib_path.name,
-            "variable": spec.output_name,
-            "description": spec.description,
-            "units": units,
-            "source_units": source_units,
-            "grib_name": str(attrs.get("GRIB_name", "")),
-            "level_type": spec.level_type,
-            "level_value": spec.level_value,
-            "date": date,
-            "cycle": cycle,
-            "run": f"{date}{cycle}",
-            "forecast_hour": fhour,
-            "step_hours": step_hours if step_hours is not None else fhour,
-            "valid_time": valid,
-            "lat_min": float(lat_c.min()),
-            "lat_max": float(lat_c.max()),
-            "lon_min": float(lon_c.min()),
-            "lon_max": float(lon_c.max()),
-            "shape": list(data_c.shape),
-            "dtype": "float32",
-            "missing_value": MISSING,
-            "data_min": float(np.nanmin(data_c)),
-            "data_max": float(np.nanmax(data_c)),
-            "data_mean": float(np.nanmean(data_c)),
-        },
+    meta = {
+        "source_file": grib_path.name,
+        "source": "NOAA/NCEP GFS 0.25 deg",
+        "attribution": "NOAA/NCEP GFS (public domain)",
+        "variable": spec.output_name,
+        "description": spec.description,
+        "units": units,
+        "source_units": source_units,
+        "grib_name": str(attrs.get("GRIB_name", "")),
+        "level_type": spec.level_type,
+        "level_value": spec.level_value,
+        "date": date,
+        "cycle": cycle,
+        "run": f"{date}{cycle}",
+        "init_time": f"{date[:4]}-{date[4:6]}-{date[6:]}T{cycle}:00:00",
+        "forecast_hour": fhour,
+        "step_hours": step_hours if step_hours is not None else fhour,
+        "valid_time": valid,
+        "lat_min": float(lat_c.min()),
+        "lat_max": float(lat_c.max()),
+        "lon_min": float(lon_c.min()),
+        "lon_max": float(lon_c.max()),
+        "shape": list(data_c.shape),
+        "dtype": "float32",
+        "missing_value": MISSING,
+        "data_min": float(np.nanmin(data_c)),
+        "data_max": float(np.nanmax(data_c)),
+        "data_mean": float(np.nanmean(data_c)),
     }
+
+    if spec.output_name.startswith("APCP"):
+        window = grib_accumulation_window(grib_path)
+        if window is None:
+            meta.update({
+                "accumulation_start_hour": None,
+                "accumulation_end_hour": None,
+                "accumulation_hours": None,
+                "accumulation_type": "unknown",
+            })
+        else:
+            start, end = window
+            meta.update({
+                "accumulation_start_hour": start,
+                "accumulation_end_hour": end,
+                "accumulation_hours": end - start,
+                "accumulation_type": (
+                    "accumulated since init" if start == 0 else "window accumulation"
+                ),
+            })
+
+    return {"data": data_c, "meta": meta}
 
 
 def combine_wind_components(results: dict[str, dict], fhour: int) -> dict[str, dict]:

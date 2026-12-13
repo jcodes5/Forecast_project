@@ -179,32 +179,40 @@ def valid_time_for(da, step: int) -> str | None:
 
 def make_entry(data: np.ndarray, lats: np.ndarray, lons: np.ndarray, variable: str, description: str, units: str, date: str, cycle: str, step: int, valid_time: str | None, source_file: str, level: str) -> dict[str, Any]:
     data = np.nan_to_num(data.astype(np.float32), nan=MISSING)
-    return {
-        "data": data,
-        "meta": {
-            "source_file": source_file,
-            "variable": variable,
-            "description": description,
-            "units": units,
-            "level": level,
-            "date": date,
-            "cycle": cycle,
-            "run": f"{date}{cycle}",
-            "forecast_hour": step,
-            "step_hours": step,
-            "valid_time": valid_time,
-            "lat_min": float(lats.min()),
-            "lat_max": float(lats.max()),
-            "lon_min": float(lons.min()),
-            "lon_max": float(lons.max()),
-            "shape": list(data.shape),
-            "dtype": "float32",
-            "missing_value": MISSING,
-            "data_min": float(np.nanmin(data)),
-            "data_max": float(np.nanmax(data)),
-            "data_mean": float(np.nanmean(data)),
-        },
+    meta = {
+        "source_file": source_file,
+        "source": "ECMWF HRES Open Data",
+        "attribution": "ECMWF HRES Open Data (CC BY 4.0)",
+        "variable": variable,
+        "description": description,
+        "units": units,
+        "level": level,
+        "date": date,
+        "cycle": cycle,
+        "run": f"{date}{cycle}",
+        "init_time": f"{date[:4]}-{date[4:6]}-{date[6:]}T{cycle}:00:00",
+        "forecast_hour": step,
+        "step_hours": step,
+        "valid_time": valid_time,
+        "lat_min": float(lats.min()),
+        "lat_max": float(lats.max()),
+        "lon_min": float(lons.min()),
+        "lon_max": float(lons.max()),
+        "shape": list(data.shape),
+        "dtype": "float32",
+        "missing_value": MISSING,
+        "data_min": float(np.nanmin(data)),
+        "data_max": float(np.nanmax(data)),
+        "data_mean": float(np.nanmean(data)),
     }
+    if variable == "tp":
+        meta.update({
+            "accumulation_start_hour": 0,
+            "accumulation_end_hour": step,
+            "accumulation_hours": step,
+            "accumulation_type": "accumulated since init",
+        })
+    return {"data": data, "meta": meta}
 
 
 def process_surface_file(grib_path: Path, date: str, cycle: str, step: int) -> dict[str, dict[str, Any]]:

@@ -46,6 +46,11 @@ AWS_BASE = "https://noaa-gfs-bdp-pds.s3.amazonaws.com"
 CYCLE_HOURS = [0, 6, 12, 18]
 PUBLISH_LAG_HOURS = 5  # be conservative; GFS 0.25 usually lands ~3-4h after cycle
 
+ACCUMULATION_RE = re.compile(
+    r"(?P<start>\d+)-(?P<end>\d+)\s+(?P<unit>hours?|days?)\s+acc\s+fcst",
+    re.IGNORECASE,
+)
+
 SURFACE_DEFAULTS = {
     "APCP": "surface",
     "TMP": "2 m above ground",
@@ -132,45 +137,93 @@ def save_idx_text(out_path: Path, idx_lines: list[str]) -> Path:
     return idx_path
 
 
+def accumulation_window(line: str) -> tuple[int, int] | None:
+    """Return (start_hour, end_hour) from an accumulated GFS .idx entry."""
+    fields = line.split(":")
+    if len(fields) < 6:
+        return None
+    match = ACCUMULATION_RE.search(fields[5])
+    if not match:
+        return None
+    multiplier = 24 if match.group("unit").lower().startswith("day") else 1
+    return (
+        int(match.group("start")) * multiplier,
+        int(match.group("end")) * multiplier,
+    )
+
+
 def find_message_byte_range(
-    idx_lines: list[str], var: str, level: str
+    idx_lines: list[str],
+    var: str,
+    level: str,
+    forecast_hour: int | None = None,
 ) -> tuple[int, int | None]:
     """
     Search the .idx lines for a message matching `var` and `level`
     (both matched as substrings, case-sensitive - GFS idx entries are
     upper-case for the variable, lower-case-ish for the level string).
 
+    Precipitation (APCP) is special: GFS files contain overlapping windows
+    such as 6-9 h and 0-9 h at f009. We always choose the window that starts
+    at the initialization time so accumulated rainfall is comparable across
+    steps and with ECMWF total precipitation.
+
     Returns (start_byte, end_byte_or_None). end=None means "to end of file".
     """
     pattern = re.compile(r"^(\d+):(\d+):")
-    matches = []
-    for i, line in enumerate(idx_lines):
-        m = pattern.match(line)
-        if not m:
-            continue
-        offset = int(m.group(2))
-        matches.append((i, offset, line))
+    matches: list[tuple[int, str]] = []
+    for line in idx_lines:
+        match = pattern.match(line)
+        if match:
+            matches.append((int(match.group(2)), line))
 
-    target_idx = None
-    for i, offset, line in matches:
+    candidates: list[tuple[int, int, str]] = []
+    for position, (offset, line) in enumerate(matches):
         fields = line.split(":")
         # idx format: num:offset:d=...:VAR:LEVEL:FCST_DESC:...
         if len(fields) < 5:
             continue
         line_var, line_level = fields[3], fields[4]
         if line_var == var and level in line_level:
-            target_idx = i
-            break
+            candidates.append((position, offset, line))
 
-    if target_idx is None:
-        available = sorted({f"{m[2].split(':')[3]}/{m[2].split(':')[4]}" for m in matches})
+    if not candidates:
+        available = sorted(
+            {
+                f"{line.split(':')[3]}/{line.split(':')[4]}"
+                for _, line in matches
+                if len(line.split(":")) >= 5
+            }
+        )
         raise ValueError(
             f"Could not find {var}/{level} in .idx. "
             f"First 20 available var/level pairs: {available[:20]}"
         )
 
-    start = matches[target_idx][1]
-    end = matches[target_idx + 1][1] - 1 if target_idx + 1 < len(matches) else None
+    selected = candidates[0]
+    if var == "APCP":
+        cumulative = [
+            (position, offset, line, window)
+            for position, offset, line in candidates
+            if (window := accumulation_window(line)) is not None and window[0] == 0
+        ]
+        if not cumulative:
+            raise ValueError(
+                "APCP entries exist but none is accumulated from initialization; "
+                "refusing to download a non-comparable precipitation window"
+            )
+        if forecast_hour is not None:
+            exact = [entry for entry in cumulative if entry[3][1] == forecast_hour]
+            if exact:
+                cumulative = exact
+        selected = max(cumulative, key=lambda entry: entry[3][1])[:3]
+        print(
+            f"  APCP accumulation window: "
+            f"{selected[2].split(':')[5].strip() or 'unknown'}"
+        )
+
+    position, start, _ = selected
+    end = matches[position + 1][0] - 1 if position + 1 < len(matches) else None
     return start, end
 
 
@@ -226,7 +279,9 @@ def main() -> int:
             out_path = RAW_DIR / date / cycle / f"{var}_{safe_level_tag(level)}_f{fhour:03d}.grib2"
             try:
                 idx_path = save_idx_text(out_path, idx_lines)
-                start, end = find_message_byte_range(idx_lines, var, level)
+                start, end = find_message_byte_range(
+                    idx_lines, var, level, forecast_hour=fhour
+                )
                 print(f"[f{fhour:03d}] saved index -> {idx_path}")
                 print(f"[f{fhour:03d}] downloading {var}/{level} bytes {start}-{end} -> {out_path}")
                 download_range(url, start, end, out_path)

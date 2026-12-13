@@ -126,6 +126,7 @@ Verify profile endpoints after preprocessing:
 http://127.0.0.1:8000/api/profile?model=gfs&step=3&lat=7.8&lon=6.74
 http://127.0.0.1:8000/api/skewt?model=gfs&step=3&lat=7.8&lon=6.74
 ```
+
 ## ECMWF Workflow
 
 Start small first. The ECMWF downloader writes separate surface and pressure-level GRIB files for each step.

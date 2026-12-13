@@ -1,6 +1,7 @@
 const API = window.location.protocol === 'file:' ? 'http://localhost:8000' : window.location.origin;
 
 const models = {};
+let legendScale = null;
 const mapState = { lat: 9.1, lon: 8.2, zoom: 6, dragging: false, startX: 0, startY: 0, startLat: 9.1, startLon: 8.2 };
 const kogiState = { lat: 7.55, lon: 6.5, zoom: 8, dragging: false, startX: 0, startY: 0, startLat: 7.55, startLon: 6.5 };
 const overlayState = { contours: null, wind: null, token: 0 };
@@ -93,6 +94,28 @@ function worldYToLat(y, zoom) {
   return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
 }
 function fmt(value, digits = 1) { return value === null || value === undefined || Number.isNaN(value) ? '-' : Number(value).toFixed(digits); }
+
+function formatAccumulation(accumulation) {
+  if (!accumulation || accumulation.start_hour === null || accumulation.start_hour === undefined
+    || accumulation.end_hour === null || accumulation.end_hour === undefined) {
+    return 'accumulation window unavailable';
+  }
+  return `${accumulation.start_hour}-${accumulation.end_hour} h accumulation`;
+}
+
+function stepInfoFor(step) {
+  return (scrubState.steps || []).find((row) => Number(row.step) === Number(step)) || null;
+}
+
+function renderAttribution() {
+  const text = Object.values(models)
+    .map((model) => model.attribution)
+    .filter(Boolean)
+    .join(' · ');
+  document.querySelectorAll('.data-attribution').forEach((el) => {
+    el.textContent = text;
+  });
+}
 
 function activeModel() { return $('modelSelect').value || 'gfs'; }
 function activeVar() { return $('varSelect').value || 'precip'; }
@@ -528,7 +551,10 @@ function rampGradient(stops) {
 }
 
 function renderLegend(scale) {
-  const title = scale?.label || 'Layer';
+  const stepInfo = stepInfoFor(activeStep());
+  const accumulation = stepInfo?.accumulation;
+  const accumulationLabel = accumulation?.hours ? ` (${accumulation.start_hour}-${accumulation.end_hour} h)` : '';
+  const title = `${scale?.label || 'Layer'}${accumulationLabel}`;
   const units = fmtUnits(scale?.units);
   const vmin = scale?.vmin ?? 0;
   const vmax = scale?.vmax ?? 1;
@@ -547,6 +573,7 @@ async function loadModels() {
   Object.assign(models, catalog);
   const modelItems = Object.entries(catalog).map(([key, value]) => ({ value: key, label: value.name }));
   ['modelSelect', 'pointModel', 'kogiModel'].forEach((id) => fillSelect($(id), modelItems, modelItems[0]?.value));
+  renderAttribution();
 }
 
 async function loadVariables() {
@@ -562,9 +589,14 @@ async function loadSteps() {
   const model = activeModel();
   const variable = activeVar();
   const data = await getJson(`/api/steps?model=${encodeURIComponent(model)}&var=${encodeURIComponent(variable)}`);
+  if (models[model]) {
+    models[model].run = data.run || models[model].run;
+    models[model].init_time = data.init_time || models[model].init_time;
+  }
   fillSelect($('stepSelect'), data.steps.map((s) => ({ value: s.step, label: `${s.label} ${s.valid_time || ''}` })), data.steps[0]?.step);
   buildScrubber(data.steps);
   const scale = await getJson(`/api/scale?model=${encodeURIComponent(model)}&var=${encodeURIComponent(variable)}`);
+  legendScale = scale;
   renderLegend(scale);
   renderMap();
 }
@@ -599,7 +631,10 @@ function updateScrubUI(index) {
   const label = $('scrubLabel');
   if (label) {
     const validTime = stepInfo.valid_time ? ` · ${String(stepInfo.valid_time).slice(5, 16).replace('T', ' ')}` : '';
-    label.textContent = `+${stepInfo.step}h${validTime}`;
+    const accumulation = stepInfo.accumulation?.hours
+      ? ` · ${stepInfo.accumulation.start_hour}-${stepInfo.accumulation.end_hour}h acc`
+      : '';
+    label.textContent = `+${stepInfo.step}h${validTime}${accumulation}`;
   }
   const prev = $('stepPrev');
   const next = $('stepNext');
@@ -714,8 +749,16 @@ function renderMap() {
   const variable = activeVar();
   const contourVariable = activeContourVar();
   const step = activeStep();
+  const modelInfo = models[model] || {};
+  const stepInfo = stepInfoFor(step);
+  const accumulation = stepInfo?.accumulation;
+  const accumulationText = variable === 'precip' && accumulation?.hours
+    ? ` | ${formatAccumulation(accumulation)}`
+    : '';
+  const runText = modelInfo.run ? ` | run ${modelInfo.run}` : '';
+  const initText = modelInfo.init_time ? ` | init ${formatIsoMinute(modelInfo.init_time)} UTC` : '';
   renderTileSet($('map'), $('mapTiles'), mapState, (z, x, y) => `${API}/tiles/${model}/${variable}/${step}/${z}/${x}/${y}.png`);
-  $('mapStatus').textContent = `${model.toUpperCase()} ${variable.replace('_', ' ')} +${step}h | ${mapState.lat.toFixed(2)}, ${mapState.lon.toFixed(2)} z${mapState.zoom}`;
+  $('mapStatus').textContent = `${modelInfo.name || model.toUpperCase()} ${variable.replace('_', ' ')} +${step}h${accumulationText}${runText}${initText} | ${mapState.lat.toFixed(2)}, ${mapState.lon.toFixed(2)} z${mapState.zoom}`;
   redrawBoundaryOverlays();
   redrawWeatherOverlays();
 }
@@ -725,8 +768,14 @@ async function inspectMap(event) {
   const point = latLonAt($('map'), mapState, event.clientX, event.clientY);
   try {
     const data = await getJson(`/api/inspect/${activeModel()}/${activeVar()}/${activeStep()}?lat=${point.lat}&lon=${point.lon}`);
+    const accumulation = data.accumulation?.hours
+      ? ` | ${data.accumulation.start_hour}-${data.accumulation.end_hour} h accumulation`
+      : '';
+    const grid = Number.isFinite(data.grid_lat) && Number.isFinite(data.grid_lon)
+      ? ` | grid ${data.grid_lat.toFixed(2)}, ${data.grid_lon.toFixed(2)}`
+      : '';
     $('mapReadout').style.display = 'block';
-    $('mapReadout').innerHTML = `<strong>${fmt(data.value, 2)} ${fmtUnits(data.units)}</strong><span>${data.variable} at ${point.lat.toFixed(2)}, ${point.lon.toFixed(2)} | ${data.valid_time}</span>`;
+    $('mapReadout').innerHTML = `<strong>${fmt(data.value, 2)} ${fmtUnits(data.units)}</strong><span>${data.variable} at ${point.lat.toFixed(2)}, ${point.lon.toFixed(2)} | ${data.valid_time}${accumulation}${grid}</span>`;
   } catch {
     $('mapReadout').style.display = 'none';
   }
@@ -735,7 +784,7 @@ async function inspectMap(event) {
 async function initCities() {
   const cities = await getJson('/api/cities');
   const items = Object.entries(cities).map(([key, city]) => ({ value: key, label: city.name, lat: city.lat, lon: city.lon }));
-  fillSelect($('citySelect'), items.map((item) => ({ value: item.value, label: item.label })), 'lokoja');
+  fillSelect($('citySelect'), items.map((item) => ({ value: item.value, label: item.label })), 'abuja');
   $('citySelect').addEventListener('change', () => {
     const city = items.find((item) => item.value === $('citySelect').value);
     if (!city) return;
@@ -891,7 +940,7 @@ function meteogramChart(svg, series) {
     legendEl.innerHTML = `
       <span class="key"><span class="swatch-line" style="background:${t.temp}"></span>Temperature °C</span>
       <span class="key"><span class="swatch-line" style="background:${t.dewpoint}"></span>Dew point °C</span>
-      <span class="key"><span class="swatch-bar" style="background:${t.precip}"></span>Precipitation mm</span>
+      <span class="key"><span class="swatch-bar" style="background:${t.precip}"></span>Accumulated precipitation mm</span>
     `;
   }
 
@@ -914,10 +963,13 @@ function meteogramChart(svg, series) {
       crosshair.setAttribute('x1', cx);
       crosshair.setAttribute('x2', cx);
       crosshair.setAttribute('visibility', 'visible');
+      const accumulation = nearest.precip_accumulation?.hours
+        ? ` (${nearest.precip_accumulation.start_hour}-${nearest.precip_accumulation.end_hour} h)`
+        : '';
       const lines = [
         `Temp: ${fmt(nearest.temp_2m)} °C`,
         `Dew point: ${fmt(nearest.dewpt_2m)} °C`,
-        `Precip: ${fmt(nearest.precip, 2)} mm`,
+        `Precip${accumulation}: ${fmt(nearest.precip, 2)} mm`,
         `RH: ${fmt(nearest.rh_2m, 0)} %`,
         `Wind: ${fmt(nearest.wind_10m)} m/s`,
       ];
@@ -1150,7 +1202,7 @@ async function downloadMeteogramPng() {
       sanitizeFilePart(meta.run || meta.initTime || 'run')
     ].join('_') + '.png';
     const title = `${meta.model} Meteogram`;
-    const subtitle = `Init ${meta.initTime} | Valid ${meta.validTime} | ${meta.lat.toFixed(2)}N ${meta.lon.toFixed(2)}E`;
+    const subtitle = `Init ${meta.initTime} | Valid ${meta.validTime} | ${meta.lat.toFixed(2)}N ${meta.lon.toFixed(2)}E | nearest grid cell`;
     await exportSvgToPng($('meteogram'), fileName, title, subtitle);
     setStatus($('pointStatus'), 'Meteogram PNG downloaded.');
   } catch (error) {
@@ -1176,7 +1228,7 @@ async function downloadSkewtPng() {
       sanitizeFilePart(meta.run || meta.initTime || 'run')
     ].join('_') + '.png';
     const title = `${meta.model} Skew-T`;
-    const subtitle = `Init ${meta.initTime} | Valid ${meta.validTime} | ${meta.lat.toFixed(2)}N ${meta.lon.toFixed(2)}E`;
+    const subtitle = `Init ${meta.initTime} | Valid ${meta.validTime} | ${meta.lat.toFixed(2)}N ${meta.lon.toFixed(2)}E | nearest grid cell`;
     await exportSvgToPng($('skewt'), fileName, title, subtitle);
     setStatus($('pointStatus'), 'Skew-T PNG downloaded.');
   } catch (error) {
@@ -1482,9 +1534,12 @@ async function loadPointForecast() {
       validTime: skewt.valid_time || fallbackValid,
     };
     const first = meteogram.series.find((row) => row.temp_2m !== null || row.precip !== null) || {};
+    const precipitationLabel = first.precip_accumulation?.hours
+      ? `Accumulated precip. (${first.precip_accumulation.start_hour}-${first.precip_accumulation.end_hour} h)`
+      : 'Accumulated precipitation';
     $('pointMetrics').innerHTML = `
       <div class="metric"><span>Temperature</span><strong>${fmt(first.temp_2m)}<small>°C</small></strong></div>
-      <div class="metric"><span>Precipitation</span><strong>${fmt(first.precip)}<small>mm</small></strong></div>
+      <div class="metric"><span>${precipitationLabel}</span><strong>${fmt(first.precip)}<small>mm</small></strong></div>
       <div class="metric"><span>Humidity</span><strong>${fmt(first.rh_2m, 0)}<small>%</small></strong></div>
       <div class="metric"><span>Wind</span><strong>${fmt(first.wind_10m)}<small>m/s</small></strong></div>
     `;
@@ -1493,9 +1548,13 @@ async function loadPointForecast() {
     updateChartDownloadButtons();
     meteogramChart($('meteogram'), chartState.meteogram);
     skewChart($('skewt'), chartState.skewt, chartState.pointMeta);
-    setStatus($('pointStatus'), skewtResult.status === 'fulfilled'
-      ? `${model.toUpperCase()} point forecast at ${lat.toFixed(2)}, ${lon.toFixed(2)}`
-      : `${model.toUpperCase()} surface forecast at ${lat.toFixed(2)}, ${lon.toFixed(2)}; profile data not available yet`);
+    const runLabel = meteogram.run ? ` | run ${meteogram.run}` : '';
+    const initLabel = meteogram.init_time ? ` | init ${formatIsoMinute(meteogram.init_time)} UTC` : '';
+    const gridLabel = meteogram.grid_cell
+      ? ` | grid ${meteogram.grid_cell.lat.toFixed(2)}, ${meteogram.grid_cell.lon.toFixed(2)}`
+      : '';
+    const profileLabel = skewtResult.status === 'fulfilled' ? 'point forecast' : 'surface forecast; profile unavailable';
+    setStatus($('pointStatus'), `${model.toUpperCase()} ${profileLabel} at ${lat.toFixed(2)}, ${lon.toFixed(2)}${runLabel}${initLabel}${gridLabel}`);
   } catch (error) {
     chartState.meteogram = null;
     chartState.skewt = null;
@@ -1516,9 +1575,9 @@ function renderKogiSummary(data) {
   const peakLabel = summary.peak_step !== null && summary.peak_step !== undefined ? `+${summary.peak_step}h` : '-';
   const risk = summary.highest_risk || 'minimal';
   $('kogiSummary').innerHTML = `
-    <div class="metric"><span>Highest Risk</span><strong><span class="risk ${risk}">${risk}</span></strong></div>
+    <div class="metric"><span>Highest Class</span><strong><span class="risk ${risk}">${risk}</span></strong></div>
     <div class="metric"><span>Peak Forecast</span><strong>${peakLabel}</strong></div>
-    <div class="metric"><span>Peak Rainfall</span><strong>${fmt(summary.peak_max_mm, 2)}<small>mm</small></strong></div>
+    <div class="metric"><span>Peak Cumulative</span><strong>${fmt(summary.peak_max_mm, 2)}<small>mm</small></strong></div>
     <div class="metric"><span>Wettest Town</span><strong>${wettest ? wettest.name : '-'}</strong></div>
   `;
 }
@@ -1555,7 +1614,7 @@ async function loadKogi() {
     renderKogiSummary(data);
     $('kogiTable').innerHTML = data.outlook.map((row) => `
       <tr>
-        <td>+${row.step}h</td>
+        <td>+${row.step}h${row.accumulation?.hours ? ` <small>(${row.accumulation.start_hour}-${row.accumulation.end_hour}h)</small>` : ''}</td>
         <td>${row.valid_time ? String(row.valid_time).slice(0, 16).replace('T', ' ') : '-'}</td>
         <td class="num">${fmt(row.mean_mm, 2)} mm</td>
         <td class="num">${fmt(row.max_mm, 2)} mm</td>
@@ -1563,7 +1622,7 @@ async function loadKogi() {
       </tr>
     `).join('');
     renderKogiTownTable();
-    setStatus($('kogiStatus'), `${model.toUpperCase()} precipitation outlook for Kogi State`);
+    setStatus($('kogiStatus'), `${model.toUpperCase()} cumulative screening${data.run ? ` | run ${data.run}` : ''}. ${data.caveat || ''}`);
     renderKogiMap();
   } catch (error) {
     kogiOutlookState.data = null;
@@ -1591,7 +1650,12 @@ async function init() {
   $('zoomOut').addEventListener('click', () => { mapState.zoom = clamp(mapState.zoom - 1, 5, 10); renderMap(); });
   $('modelSelect').addEventListener('change', loadVariables);
   $('varSelect').addEventListener('change', loadSteps);
-  $('stepSelect').addEventListener('change', () => { syncScrubberFromSelect(); renderMap(); loadWeatherOverlays(); });
+  $('stepSelect').addEventListener('change', () => {
+    syncScrubberFromSelect();
+    if (legendScale) renderLegend(legendScale);
+    renderMap();
+    loadWeatherOverlays();
+  });
   $('isolinesToggle').addEventListener('change', () => { redrawWeatherOverlays(); loadWeatherOverlays(); });
   $('contourVar')?.addEventListener('change', loadWeatherOverlays);
   $('windToggle').addEventListener('change', () => { redrawWeatherOverlays(); loadWeatherOverlays(); });

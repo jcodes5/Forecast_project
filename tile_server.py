@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -55,8 +56,15 @@ MODELS: dict[str, ModelConfig] = {
     "ecmwf": ModelConfig("ecmwf", "ECMWF HRES", ("ECMWF", "ecmwf-hres", "ecmwf")),
 }
 
+MODEL_ATTRIBUTION = {
+    "gfs": "NOAA/NCEP GFS 0.25 deg (public domain)",
+    "ecmwf": "ECMWF HRES Open Data (CC BY 4.0)",
+}
+
+RUN_TAG_RE = re.compile(r"^\d{10}$")
+
 PRESETS: dict[str, dict[str, Any]] = {
-    "precip": {"vmin": 0, "vmax": 50, "cmap": "precip", "units": "mm", "label": "Precipitation"},
+    "precip": {"vmin": 0, "vmax": 50, "cmap": "precip", "units": "mm", "label": "Accumulated precipitation"},
     "temp_2m": {"vmin": 18, "vmax": 42, "cmap": "temp", "units": "degC", "label": "2m Temperature"},
     "dewpt_2m": {"vmin": 8, "vmax": 28, "cmap": "dewpoint", "units": "degC", "label": "2m Dew Point"},
     "rh_2m": {"vmin": 20, "vmax": 100, "cmap": "humidity", "units": "%", "label": "2m Relative Humidity"},
@@ -218,27 +226,37 @@ def candidate_model_dirs(model: str) -> list[Path]:
     return [DATA_DIR / d for d in MODELS[model].dirs if (DATA_DIR / d).exists()]
 
 
-def latest_run_dir(model: str) -> Path | None:
-    runs: list[Path] = []
-    for model_dir in candidate_model_dirs(model):
-        runs.extend([d for d in model_dir.iterdir() if d.is_dir()])
-    return sorted(runs, reverse=True)[0] if runs else None
-
-
 def model_run_dirs(model: str) -> list[Path]:
     runs: list[Path] = []
     for model_dir in candidate_model_dirs(model):
-        runs.extend([d for d in model_dir.iterdir() if d.is_dir()])
-    return sorted(runs, reverse=True)
+        runs.extend(
+            child
+            for child in model_dir.iterdir()
+            if child.is_dir() and RUN_TAG_RE.match(child.name)
+        )
+    return sorted(runs, key=lambda path: path.name, reverse=True)
+
+
+def latest_run_dir(model: str) -> Path | None:
+    """Return one published run; every request is pinned to this run."""
+    runs = model_run_dirs(model)
+    complete = [run for run in runs if (run / ".complete").exists()]
+    if complete:
+        return complete[0]
+    if not runs:
+        return None
+    # Legacy/manual runs have no .complete marker. Prefer the run with the
+    # widest field coverage so a partial newer directory cannot break the app.
+    return max(runs, key=lambda run: (len(list(run.glob("*.npy"))), run.name))
 
 
 def run_search_dirs(model: str) -> tuple[Path | None, list[Path]]:
-    run_dirs = model_run_dirs(model)
-    run_dir = run_dirs[0] if run_dirs else None
-    dirs: list[Path] = list(run_dirs)
-    if model == "gfs":
-        dirs.append(DATA_DIR)
-    return run_dir, dirs
+    run_dir = latest_run_dir(model)
+    if run_dir is not None:
+        return run_dir, [run_dir]
+    if model == "gfs" and DATA_DIR.exists():
+        return None, [DATA_DIR]
+    return None, []
 
 
 def find_files(model: str, var: str, step: int | None = None) -> list[Path]:
@@ -316,18 +334,25 @@ def apply_colormap(data: np.ndarray, vmin: float, vmax: float, cmap: str) -> np.
     return rgba
 
 
+def nearest_grid_cell(
+    meta: dict[str, Any], lat: float, lon: float, shape: tuple[int, int]
+) -> tuple[int, int, float, float]:
+    bounds = data_bounds(meta)
+    nrows, ncols = shape
+    lats = np.linspace(bounds.lat_max, bounds.lat_min, nrows)
+    lons = np.linspace(bounds.lon_min, bounds.lon_max, ncols)
+    row = int(np.abs(lats - lat).argmin())
+    col = int(np.abs(lons - lon).argmin())
+    return row, col, float(lats[row]), float(lons[col])
+
+
 def sample_grid(data: np.ndarray, meta: dict[str, Any], lat: float, lon: float) -> float | None:
     if data.ndim == 3:
         data = data[0]
     bounds = data_bounds(meta)
     if not bounds.contains(lat, lon):
         return None
-    nrows, ncols = data.shape[-2:]
-    lats = np.linspace(bounds.lat_max, bounds.lat_min, nrows)
-    lons = np.linspace(bounds.lon_min, bounds.lon_max, ncols)
-    row = int(np.clip(np.searchsorted(lats[::-1], lat), 0, nrows - 1))
-    row = nrows - row - 1
-    col = int(np.clip(np.searchsorted(lons, lon), 0, ncols - 1))
+    row, col, _, _ = nearest_grid_cell(meta, lat, lon, data.shape)
     value = float(data[row, col])
     if value == MISSING or not math.isfinite(value):
         return None
@@ -347,6 +372,40 @@ def valid_time(meta: dict[str, Any], step: int) -> str:
         except ValueError:
             pass
     return f"+{step}h"
+
+
+def run_init_time(meta: dict[str, Any]) -> str | None:
+    raw = meta.get("init_time")
+    if raw:
+        return str(raw)
+    date = str(meta.get("date", ""))
+    cycle = str(meta.get("cycle", "00")).zfill(2)
+    if len(date) == 8:
+        try:
+            return datetime.strptime(f"{date}{cycle}", "%Y%m%d%H").isoformat(
+                timespec="minutes"
+            )
+        except ValueError:
+            return None
+    return None
+
+
+def run_tag_init_time(run_tag: str) -> str | None:
+    if not RUN_TAG_RE.match(run_tag):
+        return None
+    try:
+        return datetime.strptime(run_tag, "%Y%m%d%H").isoformat(timespec="minutes")
+    except ValueError:
+        return None
+
+
+def accumulation_info(meta: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "start_hour": meta.get("accumulation_start_hour"),
+        "end_hour": meta.get("accumulation_end_hour"),
+        "hours": meta.get("accumulation_hours"),
+        "type": meta.get("accumulation_type"),
+    }
 
 
 def available_steps(model: str, var: str) -> list[int]:
@@ -599,9 +658,13 @@ def api_models():
         run, _ = run_search_dirs(key)
         variables = available_variables(key)
         if variables:
+            run_name = run.name if run else "legacy-flat"
             result[key] = {
                 "name": info.name,
-                "run": run.name if run else "legacy-flat",
+                "run": run_name,
+                "init_time": run_tag_init_time(run_name),
+                "attribution": MODEL_ATTRIBUTION[key],
+                "pinned": run is not None,
                 "variables": sorted(variables),
             }
     return result
@@ -619,17 +682,31 @@ def api_variables(model: str = Query("gfs")):
 
 @app.get("/api/steps")
 def api_steps(model: str = Query("gfs"), var: str = Query("precip")):
+    if model not in MODELS:
+        raise HTTPException(404, f"Unknown model: {model}")
     steps = available_steps(model, var)
     if not steps:
         raise HTTPException(404, f"No steps found for {model}/{var}")
     step_rows = []
+    first_meta: dict[str, Any] = {}
     for step in steps:
         loaded = load_step_data(model, var, step)
         meta = loaded[1] if loaded else {}
-        step_rows.append({"step": step, "label": f"+{step}h", "valid_time": valid_time(meta, step)})
+        if not first_meta:
+            first_meta = meta
+        step_rows.append({
+            "step": step,
+            "label": f"+{step}h",
+            "valid_time": valid_time(meta, step),
+            "accumulation": accumulation_info(meta),
+        })
     return {
         "model": model,
         "variable": var,
+        "run": first_meta.get("run"),
+        "init_time": run_init_time(first_meta),
+        "attribution": MODEL_ATTRIBUTION[model],
+        "sampling": "nearest_grid_cell",
         "steps": step_rows,
     }
 
@@ -739,10 +816,8 @@ def get_tile(
         source_lons = np.linspace(bounds.lon_min, bounds.lon_max, ncols)
         tile_lats = np.linspace(lat_max, lat_min, TILE_SIZE)
         tile_lons = np.linspace(lon_min, lon_max, TILE_SIZE)
-        row_idx = nrows - np.searchsorted(source_lats[::-1], tile_lats) - 1
-        col_idx = np.searchsorted(source_lons, tile_lons)
-        row_idx = np.clip(row_idx, 0, nrows - 1)
-        col_idx = np.clip(col_idx, 0, ncols - 1)
+        row_idx = np.abs(source_lats[:, None] - tile_lats[None, :]).argmin(axis=0)
+        col_idx = np.abs(source_lons[:, None] - tile_lons[None, :]).argmin(axis=0)
         tile_data = data[np.ix_(row_idx, col_idx)]
         img = Image.fromarray(apply_colormap(tile_data, _vmin, _vmax, _cmap), "RGBA")
 
@@ -761,28 +836,40 @@ def api_inspect(model: str, var: str, step: int, lat: float = Query(...), lon: f
     if value is None:
         raise HTTPException(400, "Point outside data bounds or missing")
     preset = PRESETS.get(var, {})
+    shape = data.shape[-2:]
+    _, _, grid_lat, grid_lon = nearest_grid_cell(meta, lat, lon, shape)
     return {
         "model": model,
         "variable": var,
         "step": step,
         "lat": lat,
         "lon": lon,
+        "grid_lat": grid_lat,
+        "grid_lon": grid_lon,
+        "sampling": "nearest_grid_cell",
         "value": value,
         "units": preset.get("units", meta.get("units", "")),
+        "run": meta.get("run"),
+        "init_time": run_init_time(meta),
         "valid_time": valid_time(meta, step),
+        "accumulation": accumulation_info(meta),
+        "attribution": MODEL_ATTRIBUTION.get(model),
     }
 
 
 @app.get("/api/meteogram")
 def api_meteogram(model: str = Query("gfs"), lat: float = Query(...), lon: float = Query(...)):
+    if model not in MODELS:
+        raise HTTPException(404, f"Unknown model: {model}")
     series = []
     first_meta: dict[str, Any] | None = None
+    grid_cell: dict[str, float] | None = None
     variables = ["precip", "temp_2m", "dewpt_2m", "rh_2m", "wind_10m"]
     all_steps = sorted({s for var in variables for s in available_steps(model, var)})
     if not all_steps:
         raise HTTPException(404, f"No meteogram data found for {model}")
     for step in all_steps:
-        row: dict[str, Any] = {"step": step}
+        row: dict[str, Any] = {"step": step, "precip_accumulation": None}
         for var in variables:
             loaded = load_step_data(model, var, step)
             if loaded is None:
@@ -791,34 +878,41 @@ def api_meteogram(model: str = Query("gfs"), lat: float = Query(...), lon: float
             data, meta = loaded
             if first_meta is None:
                 first_meta = meta
+            if grid_cell is None:
+                _, _, grid_lat, grid_lon = nearest_grid_cell(
+                    meta, lat, lon, data.shape[-2:]
+                )
+                grid_cell = {
+                    "lat": grid_lat,
+                    "lon": grid_lon,
+                    "method": "nearest_grid_cell",
+                }
             row[var] = sample_grid(data, meta, lat, lon)
             row["valid_time"] = valid_time(meta, step)
+            if var == "precip":
+                row["precip_accumulation"] = accumulation_info(meta)
         series.append(row)
-    init_time = None
-    if first_meta:
-        date = str(first_meta.get("date", ""))
-        cycle = str(first_meta.get("cycle", "00")).zfill(2)
-        if len(date) == 8:
-            try:
-                init_time = datetime.strptime(f"{date}{cycle}", "%Y%m%d%H").isoformat(timespec="hours")
-            except ValueError:
-                init_time = None
     return {
         "model": model,
         "lat": lat,
         "lon": lon,
+        "grid_cell": grid_cell,
         "run": first_meta.get("run") if first_meta else None,
         "date": first_meta.get("date") if first_meta else None,
         "cycle": first_meta.get("cycle") if first_meta else None,
-        "init_time": init_time,
+        "init_time": run_init_time(first_meta or {}),
+        "attribution": MODEL_ATTRIBUTION.get(model),
         "series": series,
     }
 
 
 @app.get("/api/profile")
 def api_profile(model: str = Query("gfs"), step: int = Query(0), lat: float = Query(...), lon: float = Query(...)):
+    if model not in MODELS:
+        raise HTTPException(404, f"Unknown model: {model}")
     levels = []
     first_meta: dict[str, Any] | None = None
+    grid_cell: dict[str, float] | None = None
     for pressure, fields in PROFILE_VARS.items():
         row: dict[str, Any] = {"pressure": pressure}
         found = False
@@ -830,31 +924,33 @@ def api_profile(model: str = Query("gfs"), step: int = Query(0), lat: float = Qu
             data, meta = load_file(path)
             if first_meta is None:
                 first_meta = meta
+            if grid_cell is None:
+                _, _, grid_lat, grid_lon = nearest_grid_cell(
+                    meta, lat, lon, data.shape[-2:]
+                )
+                grid_cell = {
+                    "lat": grid_lat,
+                    "lon": grid_lon,
+                    "method": "nearest_grid_cell",
+                }
             row[field] = sample_grid(data, meta, lat, lon)
             found = found or row[field] is not None
         if found:
             levels.append(row)
     if not levels:
         raise HTTPException(404, f"No profile data found for {model}/f{step:03d}")
-    init_time = None
-    if first_meta:
-        date = str(first_meta.get("date", ""))
-        cycle = str(first_meta.get("cycle", "00")).zfill(2)
-        if len(date) == 8:
-            try:
-                init_time = datetime.strptime(f"{date}{cycle}", "%Y%m%d%H").isoformat(timespec="hours")
-            except ValueError:
-                init_time = None
     return {
         "model": model,
         "step": step,
         "lat": lat,
         "lon": lon,
+        "grid_cell": grid_cell,
         "run": first_meta.get("run") if first_meta else None,
         "date": first_meta.get("date") if first_meta else None,
         "cycle": first_meta.get("cycle") if first_meta else None,
-        "init_time": init_time,
+        "init_time": run_init_time(first_meta or {}),
         "valid_time": valid_time(first_meta or {}, step),
+        "attribution": MODEL_ATTRIBUTION.get(model),
         "levels": levels,
     }
 
@@ -882,6 +978,7 @@ def api_kogi_outlook(model: str = Query("gfs")):
         raise HTTPException(404, f"No precipitation data found for {model}")
 
     outlook = []
+    first_meta: dict[str, Any] = {}
     peak_row: dict[str, Any] | None = None
     wettest_town: dict[str, Any] | None = None
     for step in steps:
@@ -889,6 +986,8 @@ def api_kogi_outlook(model: str = Query("gfs")):
         if loaded is None:
             continue
         data, meta = loaded
+        if not first_meta:
+            first_meta = meta
         if data.ndim == 3:
             data = data[0]
         values = kogi_mask(data, meta)
@@ -907,6 +1006,7 @@ def api_kogi_outlook(model: str = Query("gfs")):
         row = {
             "step": step,
             "valid_time": valid_time(meta, step),
+            "accumulation": accumulation_info(meta),
             "mean_mm": mean,
             "max_mm": max_value,
             "risk": risk,
@@ -933,6 +1033,15 @@ def api_kogi_outlook(model: str = Query("gfs")):
         "model": model,
         "region": "Kogi State",
         "bbox": KOGI.to_dict(),
+        "bbox_note": "Rectangular screening box; not a state-boundary mask.",
+        "caveat": (
+            "Threshold classes are screening categories for cumulative rainfall "
+            "since model initialization, not validated impact risk."
+        ),
+        "run": first_meta.get("run"),
+        "init_time": run_init_time(first_meta),
+        "attribution": MODEL_ATTRIBUTION.get(model),
+        "sampling": "nearest_grid_cell",
         "thresholds": KOGI_RISK_THRESHOLDS,
         "summary": summary,
         "towns": list(KOGI_TOWNS.values()),

@@ -371,8 +371,11 @@ input[type="number"] { width: 100%; padding: 0 8px; font-variant-numeric: tabula
   right: 0;
   bottom: 0;
   z-index: 11;
+  max-width: calc(100% - 16px);
   padding: 2px 8px;
   font-size: var(--text-xs);
+  line-height: 1.35;
+  text-align: right;
   color: var(--ink-muted);
   background: var(--panel);
   border-top-left-radius: var(--radius-sm);
