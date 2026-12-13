@@ -7,6 +7,8 @@ const kogiState = { lat: 7.55, lon: 6.5, zoom: 8, dragging: false, startX: 0, st
 const overlayState = { contours: null, wind: null, token: 0 };
 const boundaryState = { nigeria: null, kogi: null };
 const kogiOutlookState = { data: null };
+const compareState = { data: null, loading: false };
+let cityItems = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,6 +23,8 @@ function chartTheme() {
     temp: cssVar('--viz-temp'),
     dewpoint: cssVar('--viz-dewpoint'),
     precip: cssVar('--viz-precip'),
+    gfs: cssVar('--viz-gfs'),
+    ecmwf: cssVar('--viz-ecmwf'),
     crosshair: cssVar('--viz-crosshair'),
   };
 }
@@ -35,6 +39,10 @@ function rerenderCharts() {
   }
   if (skewtSvg && skewtSvg.clientWidth && chartState.skewt) {
     skewChart(skewtSvg, chartState.skewt, chartState.pointMeta);
+  }
+  const compareSvg = $('compareChart');
+  if (compareSvg && compareSvg.clientWidth && compareState.data) {
+    comparisonChart(compareSvg, compareState.data);
   }
 }
 
@@ -75,6 +83,7 @@ function setButtonEnabled(btn, enabled) {
 function updateChartDownloadButtons() {
   setButtonEnabled($('downloadMeteogram'), Array.isArray(chartState.meteogram) && chartState.meteogram.length > 0);
   setButtonEnabled($('downloadSkewt'), Array.isArray(chartState.skewt) && chartState.skewt.length > 0);
+  setButtonEnabled($('downloadComparison'), Array.isArray(compareState.data?.series) && compareState.data.series.length > 0);
 }
 
 function skeletonMetrics(container, count = 4) {
@@ -94,6 +103,10 @@ function worldYToLat(y, zoom) {
   return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
 }
 function fmt(value, digits = 1) { return value === null || value === undefined || Number.isNaN(value) ? '-' : Number(value).toFixed(digits); }
+function signed(value, digits = 1) {
+  if (value === null || value === undefined || Number.isNaN(value)) return '-';
+  return `${value > 0 ? '+' : ''}${Number(value).toFixed(digits)}`;
+}
 
 function formatAccumulation(accumulation) {
   if (!accumulation || accumulation.start_hour === null || accumulation.start_hour === undefined
@@ -197,7 +210,12 @@ function setTabs() {
       stopScrubPlayback();
       renderMap();
       renderKogiMap();
-      rerenderCharts();
+      requestAnimationFrame(() => {
+        rerenderCharts();
+        if (button.dataset.view === 'compare' && !compareState.data && !compareState.loading) {
+          loadComparison();
+        }
+      });
     });
   });
 }
@@ -783,15 +801,30 @@ async function inspectMap(event) {
 
 async function initCities() {
   const cities = await getJson('/api/cities');
-  const items = Object.entries(cities).map(([key, city]) => ({ value: key, label: city.name, lat: city.lat, lon: city.lon }));
-  fillSelect($('citySelect'), items.map((item) => ({ value: item.value, label: item.label })), 'abuja');
-  $('citySelect').addEventListener('change', () => {
-    const city = items.find((item) => item.value === $('citySelect').value);
+  cityItems = Object.entries(cities).map(([key, city]) => ({ value: key, label: city.name, lat: city.lat, lon: city.lon }));
+  const options = cityItems.map((item) => ({ value: item.value, label: item.label }));
+  fillSelect($('citySelect'), options, 'abuja');
+  fillSelect($('compareCitySelect'), options, 'abuja');
+  const syncCoordinates = (select, latInput, lonInput) => {
+    const city = cityItems.find((item) => item.value === select.value);
     if (!city) return;
-    $('pointLat').value = city.lat.toFixed(2);
-    $('pointLon').value = city.lon.toFixed(2);
+    latInput.value = city.lat.toFixed(2);
+    lonInput.value = city.lon.toFixed(2);
+  };
+  $('citySelect').addEventListener('change', () => {
+    syncCoordinates($('citySelect'), $('pointLat'), $('pointLon'));
+  });
+  $('compareCitySelect').addEventListener('change', () => {
+    syncCoordinates($('compareCitySelect'), $('compareLat'), $('compareLon'));
+    compareState.data = null;
+    updateChartDownloadButtons();
+    $('compareSummary').innerHTML = '';
+    $('compareTable').innerHTML = '';
+    comparisonChart($('compareChart'), null);
+    setStatus($('compareStatus'), 'Choose Compare Models to load the latest GFS and ECMWF runs.');
   });
   $('citySelect').dispatchEvent(new Event('change'));
+  $('compareCitySelect').dispatchEvent(new Event('change'));
 }
 
 async function refreshProfileSteps() {
@@ -978,6 +1011,264 @@ function meteogramChart(svg, series) {
       const tipX = rawX > containerRect.width - 200 ? rawX - 220 : rawX;
       const title = `+${nearest.step}h${nearest.valid_time ? ` · ${String(nearest.valid_time).slice(0, 16).replace('T', ' ')}` : ''}`;
       renderChartTooltip(container, 'chart-tooltip', true, tipX, event.clientY - containerRect.top + 14, title, lines);
+    };
+
+    hitArea.addEventListener('pointermove', updateTooltip);
+    hitArea.addEventListener('pointerleave', () => {
+      crosshair.setAttribute('visibility', 'hidden');
+      renderChartTooltip(container, 'chart-tooltip', false, 0, 0, '', []);
+    });
+  }
+}
+
+function comparisonChart(svg, data) {
+  if (!svg) return;
+  svg.replaceChildren();
+  const t = chartTheme();
+  const width = svg.clientWidth || 760;
+  const height = svg.clientHeight || 420;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const legendEl = $('compareLegend');
+  const container = svg.parentElement;
+  if (container) renderChartTooltip(container, 'chart-tooltip', false, 0, 0, '', []);
+
+  const make = (name, attrs = {}, text = null, parent = svg) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+    Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
+    if (text !== null) el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  };
+
+  const rows = (data?.series || []).filter((row) => Number.isFinite(row.step));
+  if (!rows.length) {
+    if (legendEl) legendEl.innerHTML = '';
+    make('text', { x: 20, y: 40, fill: t.label }, 'No comparison data available');
+    return;
+  }
+
+  const gfsColor = t.gfs || '#e9b64f';
+  const ecmwfColor = t.ecmwf || '#5cc9a7';
+  const pad = { left: 54, right: 52, top: 24, bottom: 44 };
+  const gap = 28;
+  const plotW = Math.max(120, width - pad.left - pad.right);
+  const totalH = Math.max(220, height - pad.top - pad.bottom);
+  const precipH = Math.max(80, totalH * 0.52);
+  const tempH = Math.max(60, totalH - precipH - gap);
+  const tempTop = pad.top + precipH + gap;
+  const minStep = Math.min(...rows.map((row) => row.step));
+  const maxStep = Math.max(...rows.map((row) => row.step));
+  const x = (step) => pad.left + ((step - minStep) / ((maxStep - minStep) || 1)) * plotW;
+  const spacing = rows.length > 1 ? plotW / (rows.length - 1) : plotW;
+
+  const precipitationValues = rows
+    .flatMap((row) => [row.gfs?.precip, row.ecmwf?.precip])
+    .filter(Number.isFinite);
+  const maxPrecip = Math.max(2, niceCeil(Math.max(0, ...precipitationValues)));
+  const yPrecip = (value) => pad.top + precipH - (clamp(value, 0, maxPrecip) / maxPrecip) * precipH;
+
+  make('text', { class: 'mg-label', x: pad.left, y: pad.top - 7 }, 'Accumulated precipitation (mm)');
+  [0, maxPrecip / 2, maxPrecip].forEach((value) => {
+    const gy = yPrecip(value);
+    make('line', {
+      class: 'mg-grid',
+      x1: pad.left,
+      y1: gy.toFixed(1),
+      x2: (width - pad.right).toFixed(1),
+      y2: gy.toFixed(1),
+    });
+    make('text', {
+      class: 'mg-label',
+      x: (pad.left - 8).toFixed(1),
+      y: (gy + 4).toFixed(1),
+      'text-anchor': 'end',
+    }, `${Number(value.toFixed(1))}`);
+  });
+
+  const barWidth = Math.min(18, Math.max(4, spacing * 0.28));
+  rows.forEach((row) => {
+    const center = x(row.step);
+    [
+      { value: row.gfs?.precip, offset: -(barWidth + 1), color: gfsColor },
+      { value: row.ecmwf?.precip, offset: 1, color: ecmwfColor },
+    ].forEach((bar) => {
+      if (!Number.isFinite(bar.value) || bar.value <= 0) return;
+      const barTop = yPrecip(bar.value);
+      const barHeight = pad.top + precipH - barTop;
+      if (barHeight <= 0) return;
+      make('rect', {
+        x: (center + bar.offset).toFixed(1),
+        y: barTop.toFixed(1),
+        width: barWidth.toFixed(1),
+        height: barHeight.toFixed(1),
+        rx: Math.min(3, barWidth / 3).toFixed(1),
+        fill: bar.color,
+        opacity: '.86',
+      });
+    });
+  });
+
+  const temperatureValues = rows
+    .flatMap((row) => [row.gfs?.temp_2m, row.ecmwf?.temp_2m])
+    .filter(Number.isFinite);
+  if (temperatureValues.length) {
+    const minT = Math.floor((Math.min(...temperatureValues) - 1) / 5) * 5;
+    const maxT = Math.ceil((Math.max(...temperatureValues) + 1) / 5) * 5;
+    const yTemp = (value) => tempTop + ((maxT - value) / ((maxT - minT) || 1)) * tempH;
+    const tempStep = (maxT - minT) > 25 ? 10 : 5;
+    make('text', { class: 'mg-label', x: pad.left, y: tempTop - 8 }, '2 m temperature (°C)');
+    for (let temp = minT; temp <= maxT; temp += tempStep) {
+      const gy = yTemp(temp);
+      make('line', {
+        class: 'mg-grid',
+        x1: pad.left,
+        y1: gy.toFixed(1),
+        x2: (width - pad.right).toFixed(1),
+        y2: gy.toFixed(1),
+      });
+      make('text', {
+        class: 'mg-label',
+        x: (pad.left - 8).toFixed(1),
+        y: (gy + 4).toFixed(1),
+        'text-anchor': 'end',
+      }, `${temp}`);
+    }
+
+    const linePath = (key) => {
+      let path = '';
+      let pen = false;
+      rows.forEach((row) => {
+        const value = row[key]?.temp_2m;
+        if (!Number.isFinite(value)) { pen = false; return; }
+        path += `${pen ? 'L' : 'M'} ${x(row.step).toFixed(1)} ${yTemp(value).toFixed(1)} `;
+        pen = true;
+      });
+      return path.trim();
+    };
+    [{ key: 'gfs', color: gfsColor }, { key: 'ecmwf', color: ecmwfColor }].forEach(({ key, color }) => {
+      const pathData = linePath(key);
+      if (!pathData) return;
+      make('path', {
+        d: pathData,
+        fill: 'none',
+        stroke: color,
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      });
+      const last = [...rows].reverse().find((row) => Number.isFinite(row[key]?.temp_2m));
+      if (last) {
+        make('circle', {
+          cx: x(last.step).toFixed(1),
+          cy: yTemp(last[key].temp_2m).toFixed(1),
+          r: 3.5,
+          fill: color,
+          stroke: cssVar('--surface'),
+          'stroke-width': '2',
+        });
+      }
+    });
+  } else {
+    make('text', { class: 'mg-label', x: pad.left, y: tempTop + 18 }, 'No temperature data available');
+  }
+
+  const tickEvery = Math.max(1, Math.ceil(rows.length / 10));
+  let lastDay = null;
+  rows.forEach((row, index) => {
+    if (index % tickEvery !== 0) return;
+    const tx = x(row.step);
+    make('line', {
+      class: 'mg-axis',
+      x1: tx.toFixed(1),
+      y1: (height - pad.bottom).toFixed(1),
+      x2: tx.toFixed(1),
+      y2: (height - pad.bottom + 5).toFixed(1),
+    });
+    make('text', {
+      class: 'mg-label',
+      x: tx.toFixed(1),
+      y: (height - pad.bottom + 18).toFixed(1),
+      'text-anchor': 'middle',
+    }, `+${row.step}h`);
+    const valid = row.gfs?.valid_time || row.ecmwf?.valid_time;
+    const day = typeof valid === 'string' ? valid.slice(0, 10) : null;
+    if (day && day !== lastDay) {
+      make('text', {
+        class: 'mg-label',
+        x: tx.toFixed(1),
+        y: (height - pad.bottom + 32).toFixed(1),
+        'text-anchor': 'middle',
+      }, day.slice(5));
+      lastDay = day;
+    }
+  });
+
+  make('line', { class: 'mg-axis', x1: pad.left, y1: pad.top, x2: pad.left, y2: (pad.top + precipH).toFixed(1) });
+  make('line', { class: 'mg-axis', x1: pad.left, y1: tempTop.toFixed(1), x2: pad.left, y2: (height - pad.bottom).toFixed(1) });
+  make('line', { class: 'mg-axis', x1: pad.left, y1: (height - pad.bottom).toFixed(1), x2: (width - pad.right).toFixed(1), y2: (height - pad.bottom).toFixed(1) });
+  make('line', { class: 'mg-axis', x1: (width - pad.right).toFixed(1), y1: pad.top, x2: (width - pad.right).toFixed(1), y2: (height - pad.bottom).toFixed(1) });
+
+  if (legendEl) {
+    legendEl.innerHTML = `
+      <span class="key"><span class="swatch-bar" style="background:${gfsColor}"></span>GFS precipitation</span>
+      <span class="key"><span class="swatch-bar" style="background:${ecmwfColor}"></span>ECMWF precipitation</span>
+      <span class="key"><span class="swatch-line" style="background:${gfsColor}"></span>GFS temperature</span>
+      <span class="key"><span class="swatch-line" style="background:${ecmwfColor}"></span>ECMWF temperature</span>
+    `;
+  }
+
+  if (container) {
+    const crosshair = make('line', {
+      class: 'mg-crosshair',
+      x1: 0,
+      y1: pad.top,
+      x2: 0,
+      y2: (height - pad.bottom).toFixed(1),
+      visibility: 'hidden',
+    });
+    const hitArea = make('rect', {
+      x: pad.left,
+      y: pad.top,
+      width: plotW.toFixed(1),
+      height: (height - pad.top - pad.bottom).toFixed(1),
+      fill: 'transparent',
+    });
+    hitArea.style.pointerEvents = 'all';
+
+    const updateTooltip = (event) => {
+      const rect = svg.getBoundingClientRect();
+      const px = clamp(event.clientX - rect.left, pad.left, width - pad.right);
+      let nearest = rows[0];
+      let nearestDistance = Infinity;
+      rows.forEach((row) => {
+        const distance = Math.abs(x(row.step) - px);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearest = row;
+        }
+      });
+      const cx = x(nearest.step).toFixed(1);
+      crosshair.setAttribute('x1', cx);
+      crosshair.setAttribute('x2', cx);
+      crosshair.setAttribute('visibility', 'visible');
+      const gfsAccumulation = nearest.gfs?.precip_accumulation?.hours
+        ? ` (${nearest.gfs.precip_accumulation.start_hour}-${nearest.gfs.precip_accumulation.end_hour} h)`
+        : '';
+      const ecmwfAccumulation = nearest.ecmwf?.precip_accumulation?.hours
+        ? ` (${nearest.ecmwf.precip_accumulation.start_hour}-${nearest.ecmwf.precip_accumulation.end_hour} h)`
+        : '';
+      const lines = [
+        `GFS precip${gfsAccumulation}: ${fmt(nearest.gfs?.precip, 2)} mm`,
+        `ECMWF precip${ecmwfAccumulation}: ${fmt(nearest.ecmwf?.precip, 2)} mm`,
+        `GFS temp.: ${fmt(nearest.gfs?.temp_2m)} °C`,
+        `ECMWF temp.: ${fmt(nearest.ecmwf?.temp_2m)} °C`,
+        `GFS valid: ${nearest.gfs?.valid_time ? String(nearest.gfs.valid_time).slice(0, 16).replace('T', ' ') : '-'}`,
+        `ECMWF valid: ${nearest.ecmwf?.valid_time ? String(nearest.ecmwf.valid_time).slice(0, 16).replace('T', ' ') : '-'}`,
+      ];
+      const containerRect = container.getBoundingClientRect();
+      const rawX = event.clientX - containerRect.left + 14;
+      const tipX = rawX > containerRect.width - 240 ? rawX - 260 : rawX;
+      renderChartTooltip(container, 'chart-tooltip', true, tipX, event.clientY - containerRect.top + 14, `+${nearest.step}h`, lines);
     };
 
     hitArea.addEventListener('pointermove', updateTooltip);
@@ -1569,6 +1860,117 @@ async function loadPointForecast() {
   }
 }
 
+function renderComparisonSummary(data) {
+  const rows = data?.series || [];
+  const focus = rows.find((row) => Number(row.step) === 24)
+    || [...rows].reverse().find((row) => Number.isFinite(row.gfs?.precip) || Number.isFinite(row.ecmwf?.precip))
+    || rows.at(-1);
+  const leadLabel = focus ? `+${focus.step} h` : '-';
+  const gfsPrecip = focus?.gfs?.precip;
+  const ecmwfPrecip = focus?.ecmwf?.precip;
+  const precipDifference = focus?.difference?.precip;
+  $('compareSummary').innerHTML = `
+    <div class="metric"><span>GFS precip. ${leadLabel}</span><strong>${fmt(gfsPrecip, 2)}<small>mm</small></strong></div>
+    <div class="metric"><span>ECMWF precip. ${leadLabel}</span><strong>${fmt(ecmwfPrecip, 2)}<small>mm</small></strong></div>
+    <div class="metric"><span>Δ Precipitation</span><strong>${signed(precipDifference, 2)}<small>mm</small></strong></div>
+    <div class="metric"><span>Lead Window</span><strong>${rows.length ? `+${rows[0].step} to +${rows.at(-1).step} h` : '-'}</strong></div>
+  `;
+}
+
+function renderComparisonTable(data) {
+  const table = $('compareTable');
+  if (!table) return;
+  table.innerHTML = (data?.series || []).map((row) => {
+    const gfsAccumulation = row.gfs?.precip_accumulation?.hours
+      ? ` <small>${row.gfs.precip_accumulation.start_hour}-${row.gfs.precip_accumulation.end_hour}h</small>`
+      : '';
+    const ecmwfAccumulation = row.ecmwf?.precip_accumulation?.hours
+      ? ` <small>${row.ecmwf.precip_accumulation.start_hour}-${row.ecmwf.precip_accumulation.end_hour}h</small>`
+      : '';
+    return `
+      <tr>
+        <td>+${row.step}h</td>
+        <td>${row.gfs?.valid_time ? formatIsoMinute(row.gfs.valid_time) : '-'}</td>
+        <td class="num">${fmt(row.gfs?.precip, 2)} mm${gfsAccumulation}</td>
+        <td>${row.ecmwf?.valid_time ? formatIsoMinute(row.ecmwf.valid_time) : '-'}</td>
+        <td class="num">${fmt(row.ecmwf?.precip, 2)} mm${ecmwfAccumulation}</td>
+        <td class="num">${signed(row.difference?.precip, 2)} mm</td>
+        <td class="num">${fmt(row.gfs?.temp_2m)} °C</td>
+        <td class="num">${fmt(row.ecmwf?.temp_2m)} °C</td>
+        <td class="num">${signed(row.difference?.temp_2m)} °C</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function loadComparison() {
+  const lat = Number($('compareLat').value);
+  const lon = Number($('compareLon').value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < 3 || lat > 15 || lon < 1.5 || lon > 15.5) {
+    setStatus($('compareStatus'), 'Enter a latitude within 3–15°N and longitude within 1.5–15.5°E.', true);
+    return;
+  }
+  compareState.loading = true;
+  setBusy($('loadComparison'), true);
+  setStatus($('compareStatus'), 'Loading GFS and ECMWF comparison...');
+  skeletonMetrics($('compareSummary'));
+  $('compareTable').innerHTML = Array.from({ length: 5 }, () =>
+    `<tr>${Array.from({ length: 9 }, () => '<td class="skeleton-cell">—</td>').join('')}</tr>`
+  ).join('');
+  try {
+    const data = await getJson(`/api/compare?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+    compareState.data = data;
+    renderComparisonSummary(data);
+    renderComparisonTable(data);
+    comparisonChart($('compareChart'), data);
+    updateChartDownloadButtons();
+    const gfsRun = data.models?.gfs?.run || 'unavailable';
+    const ecmwfRun = data.models?.ecmwf?.run || 'unavailable';
+    const gfsInit = data.models?.gfs?.init_time ? formatIsoMinute(data.models.gfs.init_time) : '-';
+    const ecmwfInit = data.models?.ecmwf?.init_time ? formatIsoMinute(data.models.ecmwf.init_time) : '-';
+    const missing = data.missing_models?.length
+      ? ` | unavailable: ${data.missing_models.join(', ')}`
+      : '';
+    setStatus(
+      $('compareStatus'),
+      `GFS run ${gfsRun} (init ${gfsInit}) | ECMWF run ${ecmwfRun} (init ${ecmwfInit})${missing}`,
+      Boolean(data.missing_models?.length),
+    );
+  } catch (error) {
+    compareState.data = null;
+    updateChartDownloadButtons();
+    $('compareSummary').innerHTML = '';
+    $('compareTable').innerHTML = '';
+    comparisonChart($('compareChart'), null);
+    setStatus($('compareStatus'), `Comparison unavailable: ${error.message}`, true);
+  } finally {
+    compareState.loading = false;
+    setBusy($('loadComparison'), false);
+  }
+}
+
+async function downloadComparisonPng() {
+  if (!compareState.data?.series?.length) return;
+  const btn = $('downloadComparison');
+  setBusy(btn, true);
+  try {
+    const data = compareState.data;
+    const lat = Number($('compareLat').value);
+    const lon = Number($('compareLon').value);
+    const gfsRun = data.models?.gfs?.run || 'na';
+    const ecmwfRun = data.models?.ecmwf?.run || 'na';
+    const fileName = `comparison_lat${lat.toFixed(2)}_lon${lon.toFixed(2)}_${sanitizeFilePart(gfsRun)}_${sanitizeFilePart(ecmwfRun)}.png`;
+    const title = 'GFS vs ECMWF Model Comparison';
+    const subtitle = `${lat.toFixed(2)}N ${lon.toFixed(2)}E | GFS ${gfsRun} | ECMWF ${ecmwfRun} | aligned by lead hour`;
+    await exportSvgToPng($('compareChart'), fileName, title, subtitle);
+    setStatus($('compareStatus'), 'Comparison PNG downloaded.');
+  } catch (error) {
+    setStatus($('compareStatus'), `Could not export comparison: ${error.message}`, true);
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
 function renderKogiSummary(data) {
   const summary = data?.summary || {};
   const wettest = summary.wettest_town;
@@ -1667,6 +2069,8 @@ async function init() {
   $('loadPoint').addEventListener('click', loadPointForecast);
   $('downloadMeteogram')?.addEventListener('click', downloadMeteogramPng);
   $('downloadSkewt')?.addEventListener('click', downloadSkewtPng);
+  $('loadComparison').addEventListener('click', loadComparison);
+  $('downloadComparison')?.addEventListener('click', downloadComparisonPng);
   $('kogiModel').addEventListener('change', loadKogi);
   $('kogiStep').addEventListener('change', () => { renderKogiMap(); renderKogiTownTable(); });
   $('loadKogi').addEventListener('click', loadKogi);

@@ -9,3 +9,4 @@ numpy>=1.26
 requests>=2.31
 ecmwf-opendata>=0.3.31
 plotly>=5.22
+tifffile>=2025.1

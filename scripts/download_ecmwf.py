@@ -57,9 +57,15 @@ def base_request(date: str, cycle: int, step: int, stream: str) -> dict:
     }
 
 
-def surface_request(date: str, cycle: int, step: int, stream: str) -> dict:
+def surface_request(
+    date: str,
+    cycle: int,
+    step: int,
+    stream: str,
+    params: list[str] | None = None,
+) -> dict:
     request = base_request(date, cycle, step, stream)
-    request.update({"levtype": "sfc", "param": SURFACE_PARAMS})
+    request.update({"levtype": "sfc", "param": params or SURFACE_PARAMS})
     return request
 
 
@@ -142,8 +148,22 @@ def main() -> int:
         action="store_true",
         help="Download only pressure-level fields",
     )
+    ap.add_argument(
+        "--source",
+        default="ecmwf",
+        choices=["ecmwf", "aws", "azure", "google"],
+        help="ECMWF Open Data source; use aws for archives older than ~4 days",
+    )
+    ap.add_argument(
+        "--precip-only",
+        action="store_true",
+        help="Download only total precipitation (implies --surface-only)",
+    )
 
     args = ap.parse_args()
+
+    if args.precip_only:
+        args.surface_only = True
 
     if args.surface_only and args.pressure_only:
         ap.error("Choose at most one of --surface-only or --pressure-only")
@@ -160,7 +180,8 @@ def main() -> int:
     out_dir = RAW_DIR / date / f"{cycle:02d}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    client = Client("ecmwf")
+    client = Client(args.source)
+    surface_params = ["tp"] if args.precip_only else SURFACE_PARAMS
 
     success = 0
     expected = 0
@@ -180,6 +201,12 @@ def main() -> int:
         if not candidate_steps:
             continue
 
+        if args.stream:
+            chosen_stream = candidate_stream
+            valid_steps = candidate_steps
+            skipped = sorted(set(args.steps) - set(candidate_steps))
+            break
+
         probe_step = candidate_steps[0]
         probe_path = (
             out_dir
@@ -193,6 +220,7 @@ def main() -> int:
                     cycle,
                     probe_step,
                     candidate_stream,
+                    surface_params,
                 ),
                 str(probe_path),
             )
@@ -249,6 +277,7 @@ def main() -> int:
                     cycle,
                     step,
                     chosen_stream,
+                    surface_params,
                 ),
                 out_dir
                 / (

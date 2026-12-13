@@ -1,0 +1,233 @@
+{
+  "case_study": "20250909",
+  "init": "2025090800",
+  "lead_window_hours": [
+    24,
+    48
+  ],
+  "forecast_definition": "f048 - f024 (24-48 hour accumulation)",
+  "observed_dataset": "CHIRPS v3.0 daily final rnl",
+  "observed_file": "C:\\Users\\jatto\\point_forecast\\data\\case_studies\\20250909\\reference\\chirps-v3.0.rnl.20250909.nigeria.npy",
+  "observed_meta": {
+    "lat_min": 3.024999151006341,
+    "lat_max": 14.974999329075217,
+    "lon_min": 1.5250027049332857,
+    "lon_max": 15.475002912804484,
+    "shape": [
+      240,
+      280
+    ],
+    "missing_value": -9999.0,
+    "source": "CHIRPS v3.0 daily final rnl",
+    "attribution": "CHIRPS v3.0, University of California, Santa Barbara",
+    "date": "20250909",
+    "units": "mm/day",
+    "variable": "precipitation",
+    "url": "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/daily/final/rnl/2025/chirps-v3.0.rnl.2025.09.09.tif",
+    "raw_file": "data\\case_studies\\20250909\\reference\\raw\\chirps-v3.0.rnl.2025.09.09.tif",
+    "sha256": "cf2d3d899bab87f46ad925be126d211d2516d0794080dcb629d297f773623faf",
+    "grid_resolution_degrees": 0.05000000074505806
+  },
+  "manifest": {
+    "case_study": "20250909",
+    "event": "20250909 24-hour rainfall case study",
+    "init": "2025090800",
+    "run": "2025090800",
+    "cycle": "00",
+    "steps": [
+      24,
+      48
+    ],
+    "precip_only": true,
+    "lead_window_hours": [
+      24,
+      48
+    ],
+    "window": "valid 2025-09-09 00:00 to 2025-09-10 00:00 UTC",
+    "ecmwf_source": "google",
+    "gfs_dir": "data\\case_studies\\20250909\\preprocessed\\GFS\\2025090800",
+    "ecmwf_dir": "data\\case_studies\\20250909\\preprocessed\\ecmwf-hres\\2025090800",
+    "chirps_url": "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/daily/final/rnl/2025/chirps-v3.0.rnl.2025.09.09.tif",
+    "generated_at": "2026-12-13T14:07:14+00:00"
+  },
+  "points": [
+    {
+      "town": "Lokoja",
+      "lat": 7.8,
+      "lon": 6.74,
+      "observed_mm": 19.10152244567871,
+      "gfs_mm": 17.625,
+      "ecmwf_mm": 76.01165771484375
+    },
+    {
+      "town": "Okene",
+      "lat": 7.55,
+      "lon": 6.23,
+      "observed_mm": 15.770234107971191,
+      "gfs_mm": 13.6875,
+      "ecmwf_mm": 33.702850341796875
+    },
+    {
+      "town": "Idah",
+      "lat": 7.1,
+      "lon": 6.75,
+      "observed_mm": 13.814234733581543,
+      "gfs_mm": 13.375,
+      "ecmwf_mm": 44.483184814453125
+    },
+    {
+      "town": "Kabba",
+      "lat": 7.83,
+      "lon": 6.07,
+      "observed_mm": 14.793269157409668,
+      "gfs_mm": 17.25,
+      "ecmwf_mm": 34.91973876953125
+    },
+    {
+      "town": "Ankpa",
+      "lat": 7.37,
+      "lon": 7.63,
+      "observed_mm": 16.6618595123291,
+      "gfs_mm": 10.8125,
+      "ecmwf_mm": 54.01611328125
+    },
+    {
+      "town": "Ajaokuta",
+      "lat": 7.56,
+      "lon": 6.65,
+      "observed_mm": 15.644719123840332,
+      "gfs_mm": 14.625,
+      "ecmwf_mm": 46.905517578125
+    }
+  ],
+  "metrics": {
+    "gfs": {
+      "continuous": {
+        "n": 6,
+        "mae": 2.2207167943318686,
+        "rmse": 2.8284621050204204,
+        "bias": -1.4018065134684246,
+        "correlation": 0.28159075049195065
+      },
+      "thresholds": {
+        "1": {
+          "threshold_mm": 1.0,
+          "hits": 6,
+          "misses": 0,
+          "false_alarms": 0,
+          "correct_negatives": 0,
+          "pod": 1.0,
+          "far": 0.0,
+          "csi": 1.0
+        },
+        "10": {
+          "threshold_mm": 10.0,
+          "hits": 6,
+          "misses": 0,
+          "false_alarms": 0,
+          "correct_negatives": 0,
+          "pod": 1.0,
+          "far": 0.0,
+          "csi": 1.0
+        },
+        "25": {
+          "threshold_mm": 25.0,
+          "hits": 0,
+          "misses": 0,
+          "false_alarms": 0,
+          "correct_negatives": 6,
+          "pod": null,
+          "far": null,
+          "csi": null
+        },
+        "50": {
+          "threshold_mm": 50.0,
+          "hits": 0,
+          "misses": 0,
+          "false_alarms": 0,
+          "correct_negatives": 6,
+          "pod": null,
+          "far": null,
+          "csi": null
+        }
+      }
+    },
+    "ecmwf": {
+      "continuous": {
+        "n": 6,
+        "mae": 32.37553723653158,
+        "rmse": 34.82953558425025,
+        "bias": 32.37553723653158,
+        "correlation": 0.8368897842325164
+      },
+      "thresholds": {
+        "1": {
+          "threshold_mm": 1.0,
+          "hits": 6,
+          "misses": 0,
+          "false_alarms": 0,
+          "correct_negatives": 0,
+          "pod": 1.0,
+          "far": 0.0,
+          "csi": 1.0
+        },
+        "10": {
+          "threshold_mm": 10.0,
+          "hits": 6,
+          "misses": 0,
+          "false_alarms": 0,
+          "correct_negatives": 0,
+          "pod": 1.0,
+          "far": 0.0,
+          "csi": 1.0
+        },
+        "25": {
+          "threshold_mm": 25.0,
+          "hits": 0,
+          "misses": 0,
+          "false_alarms": 6,
+          "correct_negatives": 0,
+          "pod": null,
+          "far": 1.0,
+          "csi": 0.0
+        },
+        "50": {
+          "threshold_mm": 50.0,
+          "hits": 0,
+          "misses": 0,
+          "false_alarms": 2,
+          "correct_negatives": 4,
+          "pod": null,
+          "far": 1.0,
+          "csi": 0.0
+        }
+      }
+    }
+  },
+  "kogi_grid": {
+    "observed_chirps": {
+      "n": 2600,
+      "mean": 16.48115348815918,
+      "max": 42.84071350097656,
+      "min": 4.21396017074585
+    },
+    "gfs_24_48h": {
+      "n": 110,
+      "mean": 20.069318181818183,
+      "max": 111.5625,
+      "min": 7.1875
+    },
+    "ecmwf_24_48h": {
+      "n": 110,
+      "mean": 45.444800636985086,
+      "max": 123.9471435546875,
+      "min": 8.975982666015625
+    }
+  },
+  "caveats": [
+    "CHIRPS daily rnl is a disaggregated gridded reference, not a station observation.",
+    "Five towns are a small verification sample; interpret contingency scores cautiously.",
+    "The comparison is against 24-hour totals, not sub-daily rainfall timing."
+  ],
+  "generated_at": "2026-12-13T14:07:27+00:00"
+}

@@ -27,6 +27,7 @@
     <nav class="tabs" aria-label="Views">
       <button class="active" data-view="weather">Weather Maps</button>
       <button data-view="point">Point Forecast</button>
+      <button data-view="compare">Model Comparison</button>
       <button data-view="kogi">Kogi Case Study</button>
     </nav>
     <button id="themeToggle" class="icon-btn" aria-label="Switch theme" aria-pressed="false">
@@ -157,6 +158,63 @@
           </div>
           <svg id="skewt" role="img" aria-label="Skew-T profile chart"></svg>
         </div>
+      </main>
+    </div>
+  </section>
+
+  <section id="compare" class="view panel-view">
+    <div class="panel-grid">
+      <aside class="side">
+        <h2>Model Comparison</h2>
+        <div class="field">
+          <label for="compareCitySelect">Location</label>
+          <select id="compareCitySelect"></select>
+        </div>
+        <div class="coord-row">
+          <div class="field">
+            <label for="compareLat">Latitude</label>
+            <input id="compareLat" type="number" step="0.01" min="3" max="15" value="9.08">
+          </div>
+          <div class="field">
+            <label for="compareLon">Longitude</label>
+            <input id="compareLon" type="number" step="0.01" min="1.5" max="15.5" value="7.40">
+          </div>
+        </div>
+        <button id="loadComparison">Compare Models</button>
+        <p class="tiny" id="compareStatus" role="status" aria-live="polite">Compare the latest GFS and ECMWF runs by lead hour.</p>
+      </aside>
+      <main class="main">
+        <div class="metric-grid" id="compareSummary"></div>
+        <div class="chart">
+          <div class="chart-head">
+            <h3>GFS vs ECMWF</h3>
+            <div class="chart-actions">
+              <button id="downloadComparison" type="button" class="chart-download" aria-label="Download comparison chart as PNG">Download PNG</button>
+            </div>
+          </div>
+          <div class="chart-legend" id="compareLegend"></div>
+          <svg id="compareChart" role="img" aria-label="GFS and ECMWF precipitation and temperature comparison chart"></svg>
+        </div>
+        <div class="table-wrap">
+          <h3>Lead-Hour Comparison</h3>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Lead</th>
+                <th scope="col">GFS Valid</th>
+                <th scope="col" class="num">GFS Precip.</th>
+                <th scope="col">ECMWF Valid</th>
+                <th scope="col" class="num">ECMWF Precip.</th>
+                <th scope="col" class="num">Δ Precip.</th>
+                <th scope="col" class="num">GFS Temp.</th>
+                <th scope="col" class="num">ECMWF Temp.</th>
+                <th scope="col" class="num">Δ Temp.</th>
+              </tr>
+            </thead>
+            <tbody id="compareTable"></tbody>
+          </table>
+        </div>
+        <p class="tiny" id="compareCaveat">Rows are aligned by lead hour. The two models may initialise at different times, so valid times can differ. Precipitation is accumulated from each model's initialisation.</p>
       </main>
     </div>
   </section>

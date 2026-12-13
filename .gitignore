@@ -3,6 +3,9 @@ data/raw/
 data/preprocessed/
 data/staging/
 data/.ingest.lock
+data/case_studies/*/reference/raw/
+data/case_studies/*/reference/*.npy
+data/case_studies/*/preprocessed/
 what have you 👌/
 
 # Python bytecode and caches

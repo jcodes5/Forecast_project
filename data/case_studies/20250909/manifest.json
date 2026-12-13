@@ -1,0 +1,22 @@
+{
+  "case_study": "20250909",
+  "event": "20250909 24-hour rainfall case study",
+  "init": "2025090800",
+  "run": "2025090800",
+  "cycle": "00",
+  "steps": [
+    24,
+    48
+  ],
+  "precip_only": true,
+  "lead_window_hours": [
+    24,
+    48
+  ],
+  "window": "valid 2025-09-09 00:00 to 2025-09-10 00:00 UTC",
+  "ecmwf_source": "google",
+  "gfs_dir": "data\\case_studies\\20250909\\preprocessed\\GFS\\2025090800",
+  "ecmwf_dir": "data\\case_studies\\20250909\\preprocessed\\ecmwf-hres\\2025090800",
+  "chirps_url": "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/daily/final/rnl/2025/chirps-v3.0.rnl.2025.09.09.tif",
+  "generated_at": "2026-12-13T14:07:14+00:00"
+}

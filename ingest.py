@@ -66,6 +66,24 @@ DEFAULT_GFS_PROFILE_VARS = ["TMP", "RH", "UGRD", "VGRD", "HGT"]
 DEFAULT_GFS_LEVELS = [1000, 925, 850, 700, 500, 300, 250, 200]
 DEFAULT_ECMWF_STEPS = [3, 6, 9, 12, 24]
 
+REQUIRED_FIELDS = {
+    "gfs": (
+        "APCP_surface",
+        "TMP_2m",
+        "DPT_2m",
+        "RH_2m",
+        "WIND_10m_speed",
+        "PRMSL_meanSea",
+    ),
+    "ecmwf": (
+        "tp_surface",
+        "t2m",
+        "d2m",
+        "wind10m_speed",
+        "prmsl",
+    ),
+}
+
 MODEL_DIRS = {"gfs": "GFS", "ecmwf": "ecmwf-hres"}
 MODEL_LAGS = {"gfs": GFS_PUBLISH_LAG, "ecmwf": ECMWF_PUBLISH_LAG}
 
@@ -212,6 +230,38 @@ def discard_staging(model: str, run_tag: str, keep: bool) -> None:
         log.warning("keeping staging directory: %s", staging)
         return
     shutil.rmtree(staging, ignore_errors=True)
+
+
+def validate_staging(
+    model: str,
+    staging: Path,
+    steps: list[int],
+    required_fields: list[str] | None = None,
+) -> None:
+    """Refuse to publish a run that is missing core fields for a requested step."""
+    required = required_fields or REQUIRED_FIELDS.get(model)
+    if required is None:
+        raise ValueError(f"No completeness rules for model: {model}")
+    missing: list[str] = []
+    for step in steps:
+        for field in required:
+            match = next(
+                (
+                    path
+                    for path in staging.glob(f"{field}_*f{step:03d}.npy")
+                    if path.with_suffix(".json").exists()
+                ),
+                None,
+            )
+            if match is None:
+                missing.append(f"{field}/f{step:03d}")
+    if missing:
+        preview = ", ".join(missing[:6])
+        suffix = "" if len(missing) <= 6 else f" (+{len(missing) - 6} more)"
+        raise RuntimeError(
+            f"{model.upper()} staging is incomplete for {len(missing)} field/step "
+            f"combination(s): {preview}{suffix}"
+        )
 
 
 def write_marker(staging: Path, model: str, run_tag: str, steps: list[int]) -> None:
@@ -370,6 +420,7 @@ def attempt_gfs(date: str, cycle: str, run_tag: str, args: argparse.Namespace) -
         discard_staging("gfs", run_tag, args.keep_staging)
         return False
     try:
+        validate_staging("gfs", staging, args.gfs_hours)
         write_marker(staging, "gfs", run_tag, args.gfs_hours)
         publish_run(staging, run_dir("gfs", run_tag))
     except Exception:
@@ -448,6 +499,7 @@ def attempt_ecmwf(date: str, cycle: str, run_tag: str, args: argparse.Namespace)
         discard_staging("ecmwf", run_tag, args.keep_staging)
         return False
     try:
+        validate_staging("ecmwf", staging, args.ecmwf_steps)
         write_marker(staging, "ecmwf", run_tag, args.ecmwf_steps)
         publish_run(staging, run_dir("ecmwf", run_tag))
     except Exception:

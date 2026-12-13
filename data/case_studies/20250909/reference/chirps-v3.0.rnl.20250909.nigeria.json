@@ -1,0 +1,20 @@
+{
+  "lat_min": 3.024999151006341,
+  "lat_max": 14.974999329075217,
+  "lon_min": 1.5250027049332857,
+  "lon_max": 15.475002912804484,
+  "shape": [
+    240,
+    280
+  ],
+  "missing_value": -9999.0,
+  "source": "CHIRPS v3.0 daily final rnl",
+  "attribution": "CHIRPS v3.0, University of California, Santa Barbara",
+  "date": "20250909",
+  "units": "mm/day",
+  "variable": "precipitation",
+  "url": "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/daily/final/rnl/2025/chirps-v3.0.rnl.2025.09.09.tif",
+  "raw_file": "data\\case_studies\\20250909\\reference\\raw\\chirps-v3.0.rnl.2025.09.09.tif",
+  "sha256": "cf2d3d899bab87f46ad925be126d211d2516d0794080dcb629d297f773623faf",
+  "grid_resolution_degrees": 0.05000000074505806
+}

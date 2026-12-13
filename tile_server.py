@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -26,7 +27,17 @@ from PIL import Image
 from data_handlers.nigeria_bbox import KOGI, KOGI_TOWNS, NIGERIA, NIGERIA_CITIES, BBox
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-DATA_DIR = PROJECT_ROOT / "data" / "preprocessed"
+
+
+def _data_dir_from_env() -> Path:
+    configured = os.environ.get("FORECAST_DATA_DIR")
+    if not configured:
+        return PROJECT_ROOT / "data" / "preprocessed"
+    path = Path(configured).expanduser()
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+DATA_DIR = _data_dir_from_env()
 STATIC_DIR = PROJECT_ROOT / "static"
 TEMPLATES_DIR = PROJECT_ROOT / "templates"
 INDEX_HTML = PROJECT_ROOT / "index.html"
@@ -903,6 +914,121 @@ def api_meteogram(model: str = Query("gfs"), lat: float = Query(...), lon: float
         "init_time": run_init_time(first_meta or {}),
         "attribution": MODEL_ATTRIBUTION.get(model),
         "series": series,
+    }
+
+
+COMPARE_VARIABLES = ("precip", "temp_2m", "wind_10m")
+
+
+def compare_model_payload(
+    model: str, steps: list[int], lat: float, lon: float
+) -> dict[str, Any]:
+    run_dir = latest_run_dir(model)
+    first_meta: dict[str, Any] | None = None
+    grid_cell: dict[str, Any] | None = None
+    series: dict[int, dict[str, Any]] = {}
+
+    for step in steps:
+        row: dict[str, Any] = {"step": step}
+        for variable in COMPARE_VARIABLES:
+            loaded = load_step_data(model, variable, step)
+            if loaded is None:
+                row[variable] = None
+                continue
+            data, meta = loaded
+            if first_meta is None:
+                first_meta = meta
+            if grid_cell is None:
+                _, _, grid_lat, grid_lon = nearest_grid_cell(
+                    meta, lat, lon, data.shape[-2:]
+                )
+                grid_cell = {
+                    "lat": grid_lat,
+                    "lon": grid_lon,
+                    "method": "nearest_grid_cell",
+                }
+            row[variable] = sample_grid(data, meta, lat, lon)
+            row["valid_time"] = valid_time(meta, step)
+            if variable == "precip":
+                row["precip_accumulation"] = accumulation_info(meta)
+        series[step] = row
+
+    run_name = run_dir.name if run_dir else (first_meta or {}).get("run")
+    return {
+        "run": run_name,
+        "init_time": run_tag_init_time(str(run_name)) if run_name else run_init_time(first_meta or {}),
+        "grid_cell": grid_cell,
+        "attribution": MODEL_ATTRIBUTION.get(model),
+        "series": series,
+    }
+
+
+@app.get("/api/compare")
+def api_compare(lat: float = Query(...), lon: float = Query(...)):
+    if not NIGERIA.contains(lat, lon):
+        raise HTTPException(400, "Point outside Nigeria data bounds")
+
+    gfs_steps = set(available_steps("gfs", "precip"))
+    ecmwf_steps = set(available_steps("ecmwf", "precip"))
+    steps = sorted((gfs_steps | ecmwf_steps) - {0})
+    if not steps:
+        raise HTTPException(404, "No precipitation data found for comparison")
+
+    gfs = compare_model_payload("gfs", steps, lat, lon)
+    ecmwf = compare_model_payload("ecmwf", steps, lat, lon)
+    missing_models = [
+        model
+        for model, payload in (("gfs", gfs), ("ecmwf", ecmwf))
+        if payload["run"] is None
+    ]
+
+    rows = []
+    for step in steps:
+        gfs_row = gfs["series"].get(step, {})
+        ecmwf_row = ecmwf["series"].get(step, {})
+        difference: dict[str, float | None] = {}
+        for variable in COMPARE_VARIABLES:
+            gfs_value = gfs_row.get(variable)
+            ecmwf_value = ecmwf_row.get(variable)
+            if (
+                gfs_value is not None
+                and ecmwf_value is not None
+                and math.isfinite(gfs_value)
+                and math.isfinite(ecmwf_value)
+            ):
+                difference[variable] = float(gfs_value - ecmwf_value)
+            else:
+                difference[variable] = None
+        rows.append(
+            {
+                "step": step,
+                "gfs": gfs_row,
+                "ecmwf": ecmwf_row,
+                "difference": difference,
+            }
+        )
+
+    return {
+        "lat": lat,
+        "lon": lon,
+        "aligned_by": "lead_hour",
+        "missing_models": missing_models,
+        "models": {
+            "gfs": {
+                "run": gfs["run"],
+                "init_time": gfs["init_time"],
+                "grid_cell": gfs["grid_cell"],
+                "attribution": gfs["attribution"],
+            },
+            "ecmwf": {
+                "run": ecmwf["run"],
+                "init_time": ecmwf["init_time"],
+                "grid_cell": ecmwf["grid_cell"],
+                "attribution": ecmwf["attribution"],
+            },
+        },
+        "steps": steps,
+        "series": rows,
     }
 
 

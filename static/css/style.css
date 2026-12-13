@@ -73,6 +73,8 @@
   --viz-temp: #f0925c;
   --viz-dewpoint: #5cc9a7;
   --viz-precip: #4f9cf0;
+  --viz-gfs: #e9b64f;
+  --viz-ecmwf: #5cc9a7;
   --viz-grid: rgba(151, 183, 207, .12);
   --viz-axis: rgba(151, 183, 207, .42);
   --viz-label: #a3b4c0;
@@ -105,6 +107,8 @@
   --viz-temp: #d0561f;
   --viz-dewpoint: #0f8f6c;
   --viz-precip: #2a78d6;
+  --viz-gfs: #a8760f;
+  --viz-ecmwf: #0f8f6c;
   --viz-grid: #e2e8ec;
   --viz-axis: #9aa8b2;
   --viz-label: #51636f;
@@ -853,6 +857,7 @@ input[type="number"] { width: 100%; padding: 0 8px; font-variant-numeric: tabula
 .chart > svg { display: block; width: 100%; height: 260px; }
 #skewt { height: 380px; }
 #meteogram { height: 300px; }
+#compareChart { height: 420px; }
 
 .chart-legend {
   display: flex;
